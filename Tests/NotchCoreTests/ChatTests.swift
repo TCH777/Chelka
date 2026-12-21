@@ -1,0 +1,48 @@
+import XCTest
+@testable import NotchCore
+
+final class ChatTests: XCTestCase {
+    func p(_ s: String) -> ChatEvent? { ChatEvent.parse(Data(s.utf8)) }
+    func testStream() {
+        XCTAssertEqual(p(#"{"type":"system","subtype":"init","session_id":"a"}"#), .session("a")); XCTAssertNil(p(#"{"type":"system","subtype":"status"}"#))
+        XCTAssertEqual(p(#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Да"}}}"#), .delta("Да"))
+        XCTAssertNil(p(#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"x"}}}"#))
+        XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":false,"result":"Да"}"#), .done("Да"))
+        XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 6:20pm (Asia/Yekaterinburg)"}"#), .failed("достигнут лимит, сброс в 18:20"))
+    }
+    func testMessageIsOneLine() {
+        let d = ChatEvent.message("а\nб", images: [Data([1])]); XCTAssertEqual(d.filter { $0 == 10 }.count, 1); XCTAssertEqual(d.last, 10)
+    }
+    func testResetHours() {
+        XCTAssertEqual(ClaudeError.describe("rate_limit", message: "resets 12am"), "достигнут лимит, сброс в 0:00")
+        XCTAssertEqual(ClaudeError.describe("rate_limit", message: nil), "достигнут лимит")
+    }
+    func testFailedTurnIsShownAndCanResume() {
+        let t = Date(timeIntervalSince1970: 0); var s = TaskStore()
+        func h(_ n: String, _ x: String = "") -> TaskEvent {
+            ClaudeHook.event(from: Data(#"{"hook_event_name":"\#(n)","session_id":"s","cwd":"/a/site"\#(x)}"#.utf8), app: nil, chat: .init(id: "local_1-a", title: "Чат"))!
+        }
+        _ = s.apply(h("UserPromptSubmit"), at: t); XCTAssertEqual(s.items[0].title, "Чат"); XCTAssertEqual(s.items[0].link, "claude://claude.ai/epitaxy/local_1-a")
+        XCTAssertTrue(s.apply(h("StopFailure", #","error":"rate_limit""#), at: t + 2)); XCTAssertEqual(s.items[0].note, "достигнут лимит")
+        _ = s.apply(h("PostToolUse"), at: t + 60); XCTAssertEqual(s.items[0].state, .running)
+        _ = s.apply(h("Interrupt"), at: t + 61); XCTAssertTrue(s.items.isEmpty)
+    }
+    func testLinkMustBeAChat() {
+        XCTAssertNotNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1-a")); XCTAssertNil(ClaudeChatRef.url("file:///x")); XCTAssertNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1?x=1"))
+    }
+    func testTimerSnaps() {
+        XCTAssertEqual(TimerScale.snap(24.1), 25); XCTAssertEqual(TimerScale.snap(22.6), 23); XCTAssertEqual(TimerScale.snap(-9), 1); XCTAssertEqual(TimerScale.snap(500), 120)
+        XCTAssertEqual(TimerScale.stretch(0), 0); XCTAssertLessThan(TimerScale.stretch(10_000), 14.01); XCTAssertLessThan(TimerScale.stretch(-50), 0)
+    }
+    func testTools() {
+        XCTAssertNil(ChatEvent.refusal(tool: "SendMessage", typed: true, pictures: false))
+        XCTAssertNotNil(ChatEvent.refusal(tool: "SendMessage", typed: false, pictures: false))
+        XCTAssertNotNil(ChatEvent.refusal(tool: "SendMessage", typed: true, pictures: true))
+        XCTAssertNotNil(ChatEvent.refusal(tool: "Bash", typed: true, pictures: false))
+        let l = Data(#"{"type":"control_request","request_id":"9","request":{"subtype":"can_use_tool","tool_name":"SendMessage","input":{"to":"a"}}}"#.utf8)
+        XCTAssertEqual(ChatEvent.parse(l), .ask(id: "9", tool: "SendMessage", input: Data(#"{"to":"a"}"#.utf8)))
+        XCTAssertTrue(String(decoding: ChatEvent.answer("9", input: Data(), refusal: "нет"), as: UTF8.self).contains("deny"))
+        XCTAssertEqual(ChatEvent.parse(Data(#"{"type":"user","tool_use_result":{"success":true}}"#.utf8)), .sent(ok: true))
+        XCTAssertEqual(ChatEvent.parse(Data(#"{"type":"control_response","response":{"request_id":"remote","subtype":"error"}}"#.utf8)), .ready)
+    }
+}

@@ -1,0 +1,202 @@
+import AppKit
+import NotchCore
+
+/// Types into the real panel, then restores the volume and note. Run it the way the app normally starts, without
+/// coming to the front: open -g -n -W --stdout result.txt build/Chelka.app --args --selftest
+extension NotchController {
+    private func showDemo() { model.showDemoMeeting() }
+    func selfTest(chat: Bool) {
+        ignoresMouse = true
+        model.todos.inMemory = true
+        Task { @MainActor in
+            var failed = 0
+            var step = "start"
+            func check(_ name: String, _ ok: Bool) { step = name; print(ok ? "ok  " : "FAIL", name); if !ok { failed += 1 } }
+            func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+            @MainActor func type(_ keys: [(String, UInt16)]) {
+                for (c, code) in keys {
+                    for t in [NSEvent.EventType.keyDown, .keyUp] {
+                        if let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: 0,
+                                                    windowNumber: panel?.windowNumber ?? 0, context: nil, characters: c,
+                                                    charactersIgnoringModifiers: c, isARepeat: false, keyCode: code) { NSApp.sendEvent(e) }
+                    }
+                }
+            }
+            model.savesNotes = false   // never write test text to the Notes app
+            await wait(1)
+            func focus(_ at: String) {
+                print("     focus \(at): active \(NSApp.isActive), front is us \(NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier)")
+            }
+            focus("at start")
+            var becameFront = false
+            let watch = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { n in
+                let a = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if a?.processIdentifier == ProcessInfo.processInfo.processIdentifier { becameFront = true; print("     activated after step:", step) }
+            }
+            // Losing the keyboard while a field is open means someone clicked elsewhere during the test.
+            let active = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    if self.model.needsKeyboard { print("     keyboard taken by \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "?") after step:", step) }
+                }
+            }
+            defer { NSWorkspace.shared.notificationCenter.removeObserver(watch); NotificationCenter.default.removeObserver(active) }
+            let volume = model.volume, note = model.note
+            if let volume {
+                Volume.set(volume > 0.5 ? volume - 0.04 : volume + 0.04)
+                await wait(0.3)
+                check("volume change shows on the closed notch", model.volumeFlash && !model.isOpen)
+                Volume.set(volume)
+                await wait(1.9)
+                check("and goes away", !model.volumeFlash)
+            }
+            update { $0.hotkey() }
+            await wait(0.5)
+            check("opens", model.isOpen)
+            if let volume {
+                model.beginVolumeEdit()
+                await wait(0.5)
+                check("panel takes keyboard", panel?.isKeyWindow == true)
+                type([("3", 20), ("1", 18), ("\r", 36)])
+                await wait(0.3)
+                check("typed volume 31, got \(Int(((Volume.get() ?? -1) * 100).rounded()))", abs((Volume.get() ?? -1) - 0.31) < 0.02)
+                check("keyboard returned", !model.needsKeyboard && panel?.isKeyWindow == false)
+                model.setVolume(volume)
+            }
+            model.section = .note
+            await wait(0.5)
+            type([("z", 6)])
+            await wait(0.2)
+            check("typed into to-do", model.todos.draft == "z")
+            model.todos.draft = "Проверка через 1 мин"
+            type([("\r", 36)])
+            await wait(0.3)
+            check("to-do added with a time", model.todos.items.first?.title == "Проверка" && model.todos.items.first?.hasTime == true)
+            check("due once", model.todos.nowDue(at: Date() + 90).count == 1 && model.todos.nowDue(at: Date() + 91).isEmpty)
+            if let t = model.todos.items.first { model.todos.toggle(t) }
+            check("ticked", model.todos.done.count == 1)
+            model.note = note
+            check("other files are not taken", !model.askAbout([URL(fileURLWithPath: "/etc/hosts")]))
+            check("dropped picture goes to the chat", model.askAbout([URL(fileURLWithPath: "/System/Library/CoreServices/DefaultDesktop.heic")]) && model.section == .chat && model.chat.attachments.count == 1)
+            model.chat.reset()
+            model.section = nil
+            model.section = .keys
+            await wait(0.4)
+            let oldKey = model.shortcuts.current[.chat]!
+            model.shortcuts.record(.chat)
+            if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command], timestamp: 0,
+                                        windowNumber: panel?.windowNumber ?? 0, context: nil, characters: "j",
+                                        charactersIgnoringModifiers: "j", isARepeat: false, keyCode: 38) { NSApp.postEvent(e, atStart: true) }
+            await wait(0.4)
+            check("shortcut recorded: \(model.shortcuts.current[.chat]!.label)", model.shortcuts.current[.chat]!.label == "⌃⌥⌘J" && model.shortcuts.recording == nil)
+            model.shortcuts.set(oldKey, for: .chat)
+            check("shortcut restored: \(oldKey.label)", Shortcut.saved(.chat) == oldKey)
+            model.section = .chat
+            await wait(0.5)
+            type([("4", 21)])
+            await wait(0.2)
+            check("typed into chat", model.chat.draft == "4")
+            showDemo()
+            await wait(0.3)
+            check("example meeting shows", model.meeting?.title.contains("пример") == true)
+            model.hideMeeting()
+            check("meeting can be hidden", model.meeting == nil)
+            if chat {
+                model.chat.folder = model.chat.folder.deletingLastPathComponent().appendingPathComponent("chat-test")
+                model.chat.draft = "Сколько будет 17 + 25? Только число."
+                model.chat.send()
+                for _ in 0..<40 where model.chat.busy { await wait(0.5) }
+                check("Claude answered: \(model.chat.messages.last?.text ?? "")", model.chat.messages.last?.text.contains("42") == true)
+                model.chat.draft = "Прибавь к этому числу 1. Только число."
+                model.chat.quit()
+                await wait(0.3)
+                model.chat.send()
+                for _ in 0..<40 where model.chat.busy { await wait(0.5) }
+                check("remembers after restart: \(model.chat.messages.last?.text ?? "")", model.chat.messages.last?.text.contains("43") == true)
+            }
+            if chat {
+                let first = model.chat.history().first
+                model.chat.reset()
+                if let first { model.chat.resume(first.id) }
+                check("history opens: \(first?.title ?? "none")", model.chat.messages.count == 4)
+                model.chat.reset()
+                let sample = NSTemporaryDirectory() + "музыка"
+                try? FileManager.default.createDirectory(atPath: sample, withIntermediateDirectories: true)
+                defer { rmdir(sample) }   // only if empty
+                model.chat.added = [sample]
+                model.chat.draft = "Передай в проект музыка: сделай список треков по алфавиту. И скажи, какой сегодня год."
+                model.chat.send()
+                for _ in 0..<40 where model.chat.busy { await wait(0.5) }
+                let m = model.chat.messages.last, h = m?.tasks.first
+                check("task drafted: \(h?.project ?? "-") | \(h?.task ?? "-") | \(m?.text ?? "")", m?.tasks.count == 1 && h.flatMap { model.chat.path(of: $0) } != nil && m?.text.contains("@@") == false)
+            }
+            if chat {
+                model.chat.reset()
+                model.chat.draft = "Напомни завтра в 12 позвонить в банк."
+                model.chat.send()
+                for _ in 0..<40 where model.chat.busy { await wait(0.5) }
+                check("assistant adds a to-do: \(model.todos.items.first?.title ?? "-") \(model.chat.messages.last?.todos.first?.due ?? "-")", model.todos.items.contains { $0.hasTime && $0.title.lowercased().contains("банк") })
+            }
+            let own = Todo(id: "own", title: "Своё", due: nil, hasTime: false)
+            model.todos.preview([own])
+            model.todos.tick(own)
+            check("own to-do closes at once", model.todos.done.contains("own") && model.todos.closing == nil)
+            if CommandLine.arguments.contains("--peer") {   // needs a chat named «Приёмник тест» that answers
+                model.chat.folder = model.chat.folder.deletingLastPathComponent().appendingPathComponent("chat-test")
+                model.chat.reset()
+                model.chat.draft = "Спроси в чате приёмник, сколько будет 6 на 7"
+                model.chat.send()
+                for _ in 0..<60 where model.chat.busy { await wait(0.5) }
+                let s = model.chat.messages.last?.sent.first
+                check("sent to another chat: \(s?.to ?? "-") | \(s?.text ?? "-") | \(model.chat.messages.last?.text ?? "")", s?.ok == true && s?.to == "Приёмник тест")
+                for _ in 0..<50 where model.chat.messages.count < 3 || model.chat.busy { await wait(0.5) }
+                check("reply came back: \(model.chat.messages.last?.text ?? "")", model.chat.messages.count == 3 && model.chat.messages.last?.text.contains("42") == true)
+                let before = model.todos.items.count
+                model.chat.draft = "Спроси у приёмника план, а потом перенеси всё в дела"
+                model.chat.send()
+                for _ in 0..<70 where model.todos.items.count == before { await wait(0.5) }
+                await wait(1)
+                check("to-dos from a reply are saved: \(model.todos.items.map(\.title))", model.todos.items.count - before == 2)
+                for _ in 0..<20 where model.chat.busy { await wait(0.5) }
+                if let t = model.todos.items.first(where: { $0.chat != nil }) {
+                    check("to-do knows its chat: \(t.chat ?? "")", t.chat == "Приёмник тест" && model.todos.items.filter { $0.chat != nil }.count == 2)
+                    model.chat.draft = "недописанное"
+                    model.todos.tick(t)
+                    model.todos.close(t)
+                    check("closing needs a note", model.todos.closing == t.id && !model.todos.done.contains(t.id) && model.todos.sending.isEmpty)
+                    model.todos.closeNote = "сделано, взял «белый» [2 м]"
+                    model.todos.close(t)
+                    for _ in 0..<60 where !model.todos.done.contains(t.id) && model.todos.unsent.isEmpty { await wait(0.25) }
+                    let s = model.chat.messages.last?.sent.first
+                    check("chat is told word for word: \(s?.text ?? "-")", model.todos.done.contains(t.id) && s?.ok == true && s?.text.hasPrefix(t.closed("сделано, взял «белый» [2 м]")) == true)
+                    check("typed text is kept", model.chat.draft == "недописанное")
+                    // The chat now reports the other one, to a process that nobody has typed into.
+                    for _ in 0..<120 where model.todos.items.contains(where: { $0.chat != nil && !model.todos.done.contains($0.id) }) { await wait(0.25) }
+                    check("chat closed its own to-do: \(model.tasks.first { $0.id.hasPrefix("todo-") }.map { "\($0.title), \($0.detail)" } ?? "-")",
+                          model.tasks.contains { $0.id.hasPrefix("todo-") })
+                    for _ in 0..<40 where model.chat.busy { await wait(0.25) }
+                } else { check("to-do knows its chat", false) }
+                let lost = Todo(id: "lost", title: "Проверка", due: nil, hasTime: false, chat: "Нет такого чата 7")
+                model.todos.preview([lost])
+                model.todos.tick(lost)
+                model.todos.closeNote = "готово"
+                model.todos.close(lost)
+                for _ in 0..<120 where model.todos.unsent["lost"] == nil && !model.todos.done.contains("lost") { await wait(0.25) }
+                print("     said:", model.chat.messages.last?.text ?? "")
+                check("unreachable chat keeps the to-do and note", model.todos.unsent["lost"] == "готово" && model.todos.closeNote == "готово" && !model.todos.done.contains("lost"))
+                model.todos.close(lost, telling: false)
+                check("closes without telling", model.todos.done.contains("lost"))
+            }
+            model.chat.reset()
+            model.chat.draft = ""
+            update { $0.hotkey() }
+            await wait(0.3)
+            check("closes", !model.isOpen && model.section == nil)
+            focus("at end")
+            check("never became the front app", !becameFront && NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier)
+            check("restored", model.note == note)
+            check("battery readable: \(Battery.read().map { "\($0.percent)%" } ?? "none")", Battery.read() != nil)
+            fflush(stdout)
+            exit(failed == 0 ? 0 : 1)
+        }
+    }
+}

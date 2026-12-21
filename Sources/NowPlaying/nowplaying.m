@@ -1,0 +1,78 @@
+// Loaded into /usr/bin/perl: since macOS 15.4 only Apple's own processes may read "Now Playing".
+// Prints one JSON line per change; reads "cmd N" and "seek SECONDS" from stdin; exits when stdin closes.
+#import <Foundation/Foundation.h>
+#import <dlfcn.h>
+#import <stdio.h>
+
+static void (*getInfo)(dispatch_queue_t, void (^)(CFDictionaryRef));
+static void (*getPlaying)(dispatch_queue_t, void (^)(Boolean));
+static Boolean (*sendCommand)(int, CFDictionaryRef);
+static void (*setElapsed)(double);
+static NSString *lastArt, *lastLine;
+
+static void emit(NSDictionary *o) {
+    NSData *d = [NSJSONSerialization dataWithJSONObject:o options:NSJSONWritingSortedKeys error:nil];
+    NSString *s = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    if (!s || [s isEqualToString:lastLine]) return;
+    lastLine = s;
+    printf("%s\n", s.UTF8String);
+    fflush(stdout);
+}
+
+static void refresh(void) {
+    dispatch_queue_t q = dispatch_get_main_queue();
+    getPlaying(q, ^(Boolean playing) { getInfo(q, ^(CFDictionaryRef raw) {
+        NSDictionary *i = (__bridge NSDictionary *)raw;
+        id (^v)(NSString *, Class) = ^id(NSString *k, Class c) {
+            id x = i[[@"kMRMediaRemoteNowPlayingInfo" stringByAppendingString:k]];
+            return [x isKindOfClass:c] ? x : nil;
+        };
+        NSString *title = v(@"Title", NSString.class);
+        if (!title.length) { lastArt = nil; emit(@{}); return; }
+        NSMutableDictionary *o = [@{@"title": title, @"artist": v(@"Artist", NSString.class) ?: @"",
+                                    @"playing": @(playing)} mutableCopy];
+        NSNumber *dur = v(@"Duration", NSNumber.class), *el = v(@"ElapsedTime", NSNumber.class);
+        NSNumber *rate = v(@"PlaybackRate", NSNumber.class);
+        NSDate *at = v(@"Timestamp", NSDate.class);
+        if (dur && isfinite(dur.doubleValue)) o[@"duration"] = dur;
+        if (el && isfinite(el.doubleValue)) o[@"elapsed"] = el;
+        if (rate && isfinite(rate.doubleValue)) o[@"rate"] = rate;
+        if (at) o[@"at"] = @(at.timeIntervalSince1970);
+        NSData *art = v(@"ArtworkData", NSData.class);
+        if (art.length && art.length < 8 << 20) {
+            // Send the picture once per picture; "art" always identifies the current one.
+            NSString *key = [NSString stringWithFormat:@"%lu-%lu", (unsigned long)art.length, (unsigned long)art.hash];
+            o[@"art"] = key;
+            if (![key isEqualToString:lastArt]) { lastArt = key; emit(@{@"art": key, @"image": [art base64EncodedStringWithOptions:0]}); }
+        }
+        emit(o);
+    }); });
+}
+
+__attribute__((visibility("default"))) void chelka_stream(void *perl, void *cv) {
+    @autoreleasepool {
+        void *h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
+        void (*reg)(dispatch_queue_t) = h ? dlsym(h, "MRMediaRemoteRegisterForNowPlayingNotifications") : NULL;
+        getInfo = h ? dlsym(h, "MRMediaRemoteGetNowPlayingInfo") : NULL;
+        getPlaying = h ? dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") : NULL;
+        sendCommand = h ? dlsym(h, "MRMediaRemoteSendCommand") : NULL;
+        setElapsed = h ? dlsym(h, "MRMediaRemoteSetElapsedTime") : NULL;
+        if (!reg || !getInfo || !getPlaying || !sendCommand || !setElapsed) exit(3);
+        reg(dispatch_get_main_queue());
+        for (NSString *n in @[@"InfoDidChange", @"ApplicationDidChange", @"ApplicationIsPlayingDidChange"])
+            [NSNotificationCenter.defaultCenter addObserverForName:[@"kMRMediaRemoteNowPlaying" stringByAppendingString:n]
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { refresh(); }];
+        [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { refresh(); }].tolerance = 1;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            char line[128];
+            while (fgets(line, sizeof line, stdin)) {
+                int c; double s;
+                if (sscanf(line, "cmd %d", &c) == 1) dispatch_async(dispatch_get_main_queue(), ^{ sendCommand(c, NULL); });
+                else if (sscanf(line, "seek %lf", &s) == 1) dispatch_async(dispatch_get_main_queue(), ^{ setElapsed(s); });
+            }
+            exit(0);
+        });
+        refresh();
+        CFRunLoopRun();
+    }
+}

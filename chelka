@@ -1,0 +1,12 @@
+#!/bin/bash
+# chelka <command...>: runs a command and shows it in the notch
+[ $# -gt 0 ] || { echo "Использование: chelka команда [аргументы]" >&2; exit 64; }
+B="$(cd "$(dirname "$(readlink "$0" || echo "$0")")/.." && pwd)/MacOS/Chelka"
+id="$$-$RANDOM"; title="$*"; title="${title:0:80}"
+"$B" post running "$id" "$title"
+trap : INT
+"$@"; code=$?
+trap - INT
+if [ $code -eq 0 ]; then s=done; elif [ $code -eq 130 ]; then s=remove; else s=failed; fi
+"$B" post "$s" "$id" "$title"
+exit $code
