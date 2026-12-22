@@ -60,6 +60,8 @@ final class NotchModel: ObservableObject {
     let shortcuts = Shortcuts()
     private var chatWatch: AnyCancellable?
     @Published var timerMinutes = 25.0
+    var overRuler = false, rulerFrame = CGRect.zero
+    var rulerScroll: ((_ delta: Double, _ smooth: Bool) -> Void)?
     var onClose: () -> Void = {}
     var onOpen: () -> Void = {}
     private let calendar = CalendarWatcher()
@@ -93,7 +95,7 @@ final class NotchModel: ObservableObject {
     static let chatSpace: CGFloat = 280
     var sectionHeight: CGFloat { Self.height(section) + (section == .note ? todos.listHeight - 128 : 0) }
     static func height(_ s: Section?) -> CGFloat {
-        switch s { case nil: 0; case .timer: 78; case .chat: 0; case .keys: 126; case .mirror: 236; case .note: 292 }
+        switch s { case nil: 0; case .timer: 114; case .chat: 0; case .keys: 126; case .mirror: 236; case .note: 292 }
     }
     var active: TaskItem? { tasks.first { $0.state == .waiting || $0.state == .running } }
     /// What the closed notch shows. The icon always belongs to the text beside it.

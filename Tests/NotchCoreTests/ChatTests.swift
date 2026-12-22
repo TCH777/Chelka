@@ -31,8 +31,10 @@ final class ChatTests: XCTestCase {
         XCTAssertNotNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1-a")); XCTAssertNil(ClaudeChatRef.url("file:///x")); XCTAssertNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1?x=1"))
     }
     func testTimerSnaps() {
-        XCTAssertEqual(TimerScale.snap(24.1), 25); XCTAssertEqual(TimerScale.snap(22.6), 23); XCTAssertEqual(TimerScale.snap(-9), 1); XCTAssertEqual(TimerScale.snap(500), 120)
-        XCTAssertEqual(TimerScale.stretch(0), 0); XCTAssertLessThan(TimerScale.stretch(10_000), 14.01); XCTAssertLessThan(TimerScale.stretch(-50), 0)
+        for s in 1...125 { XCTAssertEqual(TimerScale.step(minutes: TimerScale.minutes(step: s)), s) }
+        XCTAssertEqual(TimerScale.minutes(step: 3), 0.5); XCTAssertEqual(TimerScale.minutes(step: 6), 1); XCTAssertEqual(TimerScale.minutes(step: 900), 120); XCTAssertEqual(TimerScale.minutes(step: -4) * 60, 10)
+        XCTAssertEqual((0...15).compactMap { TimerScale.label(step: $0) }, ["0", "1", "5", "10"])
+        XCTAssertEqual(TimerScale.give(40.3), 40.3); XCTAssertLessThan(TimerScale.give(10_000), 128.01); XCTAssertGreaterThan(TimerScale.give(130), 125); XCTAssertLessThan(TimerScale.give(-2), 1); XCTAssertGreaterThan(TimerScale.give(-900), -2.01)
     }
     func testTools() {
         XCTAssertNil(ChatEvent.refusal(tool: "SendMessage", typed: true, pictures: false))

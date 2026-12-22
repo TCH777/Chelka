@@ -152,6 +152,11 @@ final class NotchController {
             if model.section == .mirror, model.mirror.state == .asking { return }   // a click on the system question
             update { $0.click(p) }
         case .scrollWheel:
+            if model.isOpen, model.overRuler, let scroll = model.rulerScroll {
+                let d = abs(e.scrollingDeltaX) >= abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
+                scroll(e.isDirectionInvertedFromDevice ? d : -d, e.hasPreciseScrollingDeltas)
+                return
+            }
             guard e.momentumPhase == [], !model.holdsOpen, !(model.isOpen && model.tasksOverflow) else { return }
             let down = e.isDirectionInvertedFromDevice ? e.scrollingDeltaY : -e.scrollingDeltaY
             update { $0.scroll(down: down, began: e.phase == .began, at: p) }

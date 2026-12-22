@@ -136,6 +136,41 @@ extension NotchController {
                 for _ in 0..<40 where model.chat.busy { await wait(0.5) }
                 check("assistant adds a to-do: \(model.todos.items.first?.title ?? "-") \(model.chat.messages.last?.todos.first?.due ?? "-")", model.todos.items.contains { $0.hasTime && $0.title.lowercased().contains("банк") })
             }
+            let minutes = model.timerMinutes
+            model.onOpen()
+            model.section = .timer
+            await wait(0.6)
+            model.timerMinutes = 25
+            model.section = nil; await wait(0.3); model.section = .timer; await wait(0.6)
+            for _ in 0..<9 { model.rulerScroll?(-10, true); await wait(0.02) }
+            await wait(0.6)
+            check("two fingers move the timer tape: \(model.timerMinutes)", model.timerMinutes == 35)
+            model.rulerScroll?(1, false); await wait(0.5)
+            check("wheel moves it by one mark: \(model.timerMinutes)", model.timerMinutes == 34)
+            for _ in 0..<90 { model.rulerScroll?(40, true) }
+            await wait(0.7)
+            check("tape stops at ten seconds: \(model.timerMinutes * 60)", (model.timerMinutes * 60).rounded() == 10)
+            if let w = panel, let h = w.contentView?.bounds.height {
+                let r = model.rulerFrame
+                func mouse(_ t: NSEvent.EventType, _ x: CGFloat) {
+                    if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - r.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+                }
+                print("     ruler \(r), window \(w.frame.size), hit \(w.contentView?.hitTest(NSPoint(x: r.midX, y: h - r.midY)).map { String(describing: Swift.type(of: $0)) } ?? "-")")
+                mouse(.leftMouseDown, r.midX)
+                for i in 1...10 { mouse(.leftMouseDragged, r.midX - CGFloat(i) * 9); await wait(0.03) }
+                let at = model.timerMinutes
+                await wait(0.3)
+                mouse(.leftMouseUp, r.midX - 90)
+                await wait(0.7)
+                check("mouse drags the tape: \(at), rests on \(model.timerMinutes)", at == 6 && model.timerMinutes == 6)
+                let before = TimerScale.step(minutes: model.timerMinutes)
+                mouse(.leftMouseDown, r.midX + 45); mouse(.leftMouseUp, r.midX + 45)
+                await wait(0.7)
+                check("click brings that mark to the pointer", TimerScale.step(minutes: model.timerMinutes) == before + 5)
+            }
+            model.timerMinutes = minutes
+            model.section = nil
             let own = Todo(id: "own", title: "Своё", due: nil, hasTime: false)
             model.todos.preview([own])
             model.todos.tick(own)

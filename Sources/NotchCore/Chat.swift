@@ -104,14 +104,25 @@ public enum ClaudeError {
     }
 }
 
-/// Timer slider: whole minutes that stick to multiples of five.
+/// The timer's tape: ten-second marks up to a minute, then whole minutes up to two hours.
 public enum TimerScale {
-    public static let range = 1.0...120.0
-    public static func snap(_ raw: Double) -> Double {
-        let near = (raw / 5).rounded() * 5
-        let v = abs(raw - near) < 1.3 ? near : raw.rounded()
-        return min(range.upperBound, max(range.lowerBound, v))
+    static let short = 5, longest = 120
+    public static let steps = 1.0...Double(short + longest)
+    public static func minutes(step: Int) -> Double {
+        let s = min(short + longest, max(1, step))
+        return s <= short ? Double(s) / 6 : Double(s - short)
     }
-    /// How far the knob may be pulled past an end, like a scroll view.
-    public static func stretch(_ over: Double) -> Double { over == 0 ? 0 : (over < 0 ? -1 : 1) * 14 * (1 - 1 / (abs(over) / 40 + 1)) }
+    public static func step(minutes m: Double) -> Int {
+        m < 0.95 ? min(short, max(1, Int((m * 6).rounded()))) : min(short + longest, short + Int(m.rounded()))
+    }
+    public static func label(step: Int) -> String? {
+        if step == 0 { return "0" }
+        let m = step - short
+        return m == 1 || (m > 0 && m % 5 == 0) ? "\(m)" : nil
+    }
+    /// Past an end the tape follows ever more weakly, like a scroll view.
+    public static func give(_ p: Double) -> Double {
+        let end = min(steps.upperBound, max(steps.lowerBound, p)), over = p - end
+        return over == 0 ? p : end + (over < 0 ? -1 : 1) * 3 * (1 - 1 / (abs(over) / 6 + 1))
+    }
 }

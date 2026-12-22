@@ -157,7 +157,7 @@ struct NotchView: View {
         switch model.section {
         case nil: EmptyView()
         case .timer:
-            TimerSlider(model: model).padding(.bottom, 8)
+            TimerRuler(model: model).padding(.bottom, 8)
         case .chat: EmptyView()
         case .keys: ShortcutsView(keys: model.shortcuts).padding(.bottom, 8)
         case .mirror: MirrorView(mirror: model.mirror).padding(.bottom, 8)
