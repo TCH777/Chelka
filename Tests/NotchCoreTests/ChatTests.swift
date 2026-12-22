@@ -31,6 +31,10 @@ final class ChatTests: XCTestCase {
         XCTAssertNotNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1-a")); XCTAssertNil(ClaudeChatRef.url("file:///x")); XCTAssertNil(ClaudeChatRef.url("claude://claude.ai/epitaxy/local_1?x=1"))
     }
     func testTimerSnaps() {
+        XCTAssertEqual(["8", " 8:30 ", "8.30", "1:20:00", "0:45", "180", "23:59:59"].map { TimerScale.parse($0).map { Countdown.text($0 * 60) } }, ["8:00", "8:30", "8:30", "1:20:00", "0:45", "3:00:00", "23:59:59"])
+        for bad in ["", "0", "0:00", ":30", "8:", "8:60", "-5", "8м", "1:2:3:4", "24:00:00", "99999", "٣"] { XCTAssertNil(TimerScale.parse(bad), bad) }
+        for sec in 1...7300 { XCTAssertEqual(TimerScale.parse(Countdown.text(Double(sec))).map { Countdown.text($0 * 60) }, Countdown.text(Double(sec))) }
+        XCTAssertEqual(TimerScale.position(minutes: 8.5), 13.5); XCTAssertEqual(TimerScale.position(minutes: 0.5), 3); XCTAssertEqual(TimerScale.position(minutes: 600), 125)
         for s in 1...125 { XCTAssertEqual(TimerScale.step(minutes: TimerScale.minutes(step: s)), s) }
         XCTAssertEqual(TimerScale.minutes(step: 3), 0.5); XCTAssertEqual(TimerScale.minutes(step: 6), 1); XCTAssertEqual(TimerScale.minutes(step: 900), 120); XCTAssertEqual(TimerScale.minutes(step: -4) * 60, 10)
         XCTAssertEqual((0...15).compactMap { TimerScale.label(step: $0) }, ["0", "1", "5", "10"])

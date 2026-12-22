@@ -115,6 +115,19 @@ public enum TimerScale {
     public static func step(minutes m: Double) -> Int {
         m < 0.95 ? min(short, max(1, Int((m * 6).rounded()))) : min(short + longest, short + Int(m.rounded()))
     }
+    /// Where a time stands on the tape; one typed by hand may be between marks or past the end.
+    public static func position(minutes m: Double) -> Double {
+        min(steps.upperBound, max(steps.lowerBound, m < 1 ? m * 6 : Double(short) + m))
+    }
+    /// "8" is minutes, "8:30" minutes and seconds, "1:20:00" hours too. Up to a day.
+    public static func parse(_ s: String) -> Double? {
+        let p = s.trimmingCharacters(in: .whitespaces).split(omittingEmptySubsequences: false) { ":.,; ".contains($0) }
+        guard (1...3).contains(p.count), p.allSatisfy({ (1...4).contains($0.count) && $0.allSatisfy { ("0"..."9").contains($0) } }) else { return nil }
+        let n = p.compactMap { Int($0) }
+        guard n.dropFirst().allSatisfy({ $0 < 60 }) else { return nil }
+        let sec = n.count == 1 ? n[0] * 60 : n.reduce(0) { $0 * 60 + $1 }
+        return (1..<86400).contains(sec) ? Double(sec) / 60 : nil
+    }
     public static func label(step: Int) -> String? {
         if step == 0 { return "0" }
         let m = step - short

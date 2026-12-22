@@ -6,12 +6,13 @@ import NotchCore
 final class NotchModel: ObservableObject {
     enum Section { case timer, mirror, note, chat, keys }
     static let width: CGFloat = 440, rowHeight: CGFloat = 46, maxRows = 5
-    @Published var isOpen = false { didSet { if !isOpen { section = nil; endVolumeEdit(commit: true) } else if !oldValue { opened() } } }
+    @Published var isOpen = false { didSet { if !isOpen { section = nil; endVolumeEdit(commit: true); endTimeEdit(commit: true) } else if !oldValue { opened() } } }
     @Published var notchSize = CGSize(width: 185, height: 32)
     @Published var section: Section? {
         didSet {
             guard section != oldValue else { return }
             if oldValue == .mirror { mirror.stop() }
+            if oldValue == .timer { endTimeEdit(commit: true) }
             if oldValue == .note { saveNote() }
             if oldValue == .keys { shortcuts.cancel() }
             if section == .mirror { mirror.start() }
@@ -22,6 +23,14 @@ final class NotchModel: ObservableObject {
     }
     @Published private(set) var editingVolume = false { didSet { if editingVolume != oldValue { onKeyboard(needsKeyboard) } } }
     @Published var volumeDraft = ""
+    /// The timer's time while it is being typed.
+    @Published var timeDraft: String? { didSet { if (timeDraft == nil) != (oldValue == nil) { onKeyboard(needsKeyboard) } } }
+    func beginTimeEdit() { timeDraft = Countdown.text(timerMinutes * 60) }
+    func endTimeEdit(commit: Bool) {
+        guard let d = timeDraft else { return }
+        if commit, let m = TimerScale.parse(d) { timerMinutes = m }
+        timeDraft = nil
+    }
     @Published var note = UserDefaults.standard.string(forKey: "note") ?? "" {
         didSet { UserDefaults.standard.set(note, forKey: "note") }
     }
@@ -70,7 +79,7 @@ final class NotchModel: ObservableObject {
     private var reminded: Set<String> = []
     private var headphonesRead = Date.distantPast
     var onKeyboard: (Bool) -> Void = { _ in }
-    var needsKeyboard: Bool { section == .note || section == .chat || section == .keys || editingVolume }
+    var needsKeyboard: Bool { section == .note || section == .chat || section == .keys || editingVolume || timeDraft != nil }
     /// The panel ignores the cursor leaving while these are open; a click outside closes it.
     var holdsOpen: Bool { section == .mirror || needsKeyboard }
     @Published private(set) var tasks: [TaskItem] = [] { didSet { onResize() } }

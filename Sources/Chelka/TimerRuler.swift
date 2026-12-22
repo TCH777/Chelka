@@ -11,6 +11,7 @@ struct TimerRuler: View {
     @State private var moved = Date.distantPast
     @State private var glow = 0.0
     @State private var settle: DispatchWorkItem?
+    @FocusState private var typing: Bool
     static let gap = 9.0
 
     var body: some View {
@@ -42,21 +43,45 @@ struct TimerRuler: View {
             .accessibilityElement().accessibilityLabel("Время таймера").accessibilityValue(Countdown.text(model.timerMinutes * 60))
             .accessibilityAdjustableAction { land(on: tape + ($0 == .increment ? 5 : -5)) }
             HStack(spacing: 6) {
-                Button("Начать") { model.startTimer(model.timerMinutes) }.foregroundStyle(.orange)
+                Button("Начать") { model.endTimeEdit(commit: true); model.startTimer(model.timerMinutes) }.foregroundStyle(.orange)
                 Spacer()
-                Text(Countdown.text(model.timerMinutes * 60)).font(.system(size: 28, weight: .light, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(.orange).contentTransition(.numericText(value: model.timerMinutes))
+                time.font(.system(size: 28, weight: .light, design: .rounded)).monospacedDigit().foregroundStyle(.orange)
             }.frame(height: 34)
         }
         .onAppear {
-            tape = Double(TimerScale.step(minutes: model.timerMinutes))
+            tape = TimerScale.position(minutes: model.timerMinutes)
             pull = tape
             model.rulerScroll = scroll
+        }
+        .onChange(of: model.timeDraft == nil) { _, done in
+            guard done, from == nil else { return }
+            pull = TimerScale.position(minutes: model.timerMinutes)
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { tape = pull }
         }
         .onDisappear { settle?.cancel(); model.rulerScroll = nil; model.overRuler = false }
     }
 
+    @ViewBuilder private var time: some View {
+        if model.timeDraft != nil {
+            TextField("", text: Binding { model.timeDraft ?? "" } set: { if model.timeDraft != nil { model.timeDraft = $0 } })
+                .textFieldStyle(.plain).multilineTextAlignment(.center).focused($typing)
+                .onSubmit { model.endTimeEdit(commit: true) }
+                .onExitCommand { model.endTimeEdit(commit: false) }
+                .onAppear { DispatchQueue.main.async { typing = true } }
+                .onChange(of: typing) { was, now in if was, !now { model.endTimeEdit(commit: true) } }
+                .frame(width: 132, height: 34).overlay(RoundedRectangle(cornerRadius: 10).stroke(.orange))
+                .accessibilityLabel("Время таймера")
+        } else {
+            Button { model.beginTimeEdit() } label: {
+                Text(Countdown.text(model.timerMinutes * 60)).contentTransition(.numericText(value: model.timerMinutes))
+                    .padding(.horizontal, 10).frame(height: 34)
+                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10)).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Нажмите, чтобы ввести время: 8, 8:30 или 1:20:00")
+        }
+    }
+
     private func move(to p: Double) {
+        model.endTimeEdit(commit: false)
         pull = min(TimerScale.steps.upperBound + 12, max(TimerScale.steps.lowerBound - 12, p))
         tape = TimerScale.give(pull)
         pick()
@@ -70,6 +95,7 @@ struct TimerRuler: View {
     }
     /// Comes to rest exactly on a mark.
     private func land(on p: Double) {
+        model.endTimeEdit(commit: false)
         let s = min(TimerScale.steps.upperBound, max(TimerScale.steps.lowerBound, p.rounded()))
         withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { tape = s }
         pull = s

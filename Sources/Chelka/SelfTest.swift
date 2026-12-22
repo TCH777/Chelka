@@ -152,8 +152,8 @@ extension NotchController {
             check("tape stops at ten seconds: \(model.timerMinutes * 60)", (model.timerMinutes * 60).rounded() == 10)
             if let w = panel, let h = w.contentView?.bounds.height {
                 let r = model.rulerFrame
-                func mouse(_ t: NSEvent.EventType, _ x: CGFloat) {
-                    if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - r.midY), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                func mouse(_ t: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat? = nil) {
+                    if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: h - (y ?? r.midY)), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                   windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
                 }
                 print("     ruler \(r), window \(w.frame.size), hit \(w.contentView?.hitTest(NSPoint(x: r.midX, y: h - r.midY)).map { String(describing: Swift.type(of: $0)) } ?? "-")")
@@ -168,6 +168,22 @@ extension NotchController {
                 mouse(.leftMouseDown, r.midX + 45); mouse(.leftMouseUp, r.midX + 45)
                 await wait(0.7)
                 check("click brings that mark to the pointer", TimerScale.step(minutes: model.timerMinutes) == before + 5)
+            }
+            if let w = panel, let h = w.contentView?.bounds.height {
+                let r = model.rulerFrame
+                for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let e = NSEvent.mouseEvent(with: t, location: NSPoint(x: r.maxX - 24, y: h - r.maxY - 23), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+                }
+                await wait(0.5)
+                check("click on the time opens typing", model.timeDraft != nil && w.isKeyWindow)
+                type([("8", 28), (":", 41), ("3", 20), ("0", 29), ("\r", 36)])
+                await wait(0.5)
+                check("typed 8:30, got \(Countdown.text(model.timerMinutes * 60))", model.timerMinutes == 8.5 && model.timeDraft == nil && !model.needsKeyboard)
+                model.beginTimeEdit(); model.timeDraft = "чушь"; model.endTimeEdit(commit: true)
+                check("nonsense keeps the time", model.timerMinutes == 8.5)
+                model.beginTimeEdit(); model.timeDraft = "12"; model.section = nil
+                check("closing keeps what was typed", model.timerMinutes == 12)
             }
             model.timerMinutes = minutes
             model.section = nil
