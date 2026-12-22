@@ -21,4 +21,15 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(PlayerMessage.parse(Data(#"{"art":"k","image":"AQI="}"#.utf8), now: t0), .image(key: "k", Data([1, 2])))
         XCTAssertNil(PlayerMessage.parse(Data("x".utf8), now: t0))
     }
+
+    func testZeroRateMeansPaused() {
+        func playing(_ extra: String) -> Bool? {
+            guard case .track(let t)? = PlayerMessage.parse(Data("{\"title\":\"A\"\(extra)}".utf8), now: Date()) else { return nil }
+            return t.playing
+        }
+        XCTAssertEqual(playing(",\"playing\":1,\"rate\":0"), false)
+        XCTAssertEqual(playing(",\"playing\":1,\"rate\":1"), true)
+        XCTAssertEqual(playing(",\"playing\":1"), true)
+        XCTAssertEqual(playing(",\"playing\":0,\"rate\":1"), false)
+    }
 }

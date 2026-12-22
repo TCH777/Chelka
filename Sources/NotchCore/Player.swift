@@ -28,8 +28,9 @@ public enum PlayerMessage: Equatable, Sendable {
         guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
         if let s = j["image"] as? String, let k = j["art"] as? String { return Data(base64Encoded: s).map { .image(key: k, $0) } }
         guard let title = j["title"] as? String else { return .nothing }
-        let playing = j["playing"] as? Bool ?? false
         let d = j["duration"] as? Double, rate = j["rate"] as? Double ?? 1
+        // For some seconds after a pause macOS may still say "playing"; the zero rate is already right.
+        let playing = (j["playing"] as? Bool ?? false) && rate != 0
         return .track(PlayerInfo(title: title, artist: j["artist"] as? String ?? "", art: j["art"] as? String,
                                  duration: d.flatMap { $0 > 0 ? $0 : nil }, position: j["elapsed"] as? Double ?? 0,
                                  rate: rate > 0 ? rate : 1, playing: playing,

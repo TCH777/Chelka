@@ -49,6 +49,17 @@ static void refresh(void) {
     }); });
 }
 
+// The state settles a moment after an event or a command, so look now and a few more times.
+static void refreshSoon(void) {
+    static int latest;
+    int mine = ++latest;
+    refresh();
+    for (NSNumber *ms in @[@100, @300, @700, @1500])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.intValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (mine == latest) refresh();
+        });
+}
+
 __attribute__((visibility("default"))) void chelka_stream(void *perl, void *cv) {
     @autoreleasepool {
         void *h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
@@ -60,14 +71,17 @@ __attribute__((visibility("default"))) void chelka_stream(void *perl, void *cv) 
         if (!reg || !getInfo || !getPlaying || !sendCommand || !setElapsed) exit(3);
         reg(dispatch_get_main_queue());
         for (NSString *n in @[@"InfoDidChange", @"ApplicationDidChange", @"ApplicationIsPlayingDidChange"])
-            [NSNotificationCenter.defaultCenter addObserverForName:[@"kMRMediaRemoteNowPlaying" stringByAppendingString:n]
-                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { refresh(); }];
+            [NSNotificationCenter.defaultCenter addObserverForName:[NSString stringWithFormat:@"kMRMediaRemoteNowPlaying%@Notification", n]
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *x) { refreshSoon(); }];
         [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { refresh(); }].tolerance = 1;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             char line[128];
             while (fgets(line, sizeof line, stdin)) {
                 int c; double s;
-                if (sscanf(line, "cmd %d", &c) == 1) dispatch_async(dispatch_get_main_queue(), ^{ sendCommand(c, NULL); });
+                if (sscanf(line, "cmd %d", &c) == 1) dispatch_async(dispatch_get_main_queue(), ^{
+                    sendCommand(c, NULL);
+                    refreshSoon();   // not every player announces the change
+                });
                 else if (sscanf(line, "seek %lf", &s) == 1) dispatch_async(dispatch_get_main_queue(), ^{ setElapsed(s); });
             }
             exit(0);
