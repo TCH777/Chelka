@@ -2,10 +2,13 @@
 // Prints one JSON line per change; reads "cmd N" and "seek SECONDS" from stdin; exits when stdin closes.
 #import <Foundation/Foundation.h>
 #import <dlfcn.h>
+#import <errno.h>
+#import <signal.h>
 #import <stdio.h>
 
 static void (*getInfo)(dispatch_queue_t, void (^)(CFDictionaryRef));
 static void (*getPlaying)(dispatch_queue_t, void (^)(Boolean));
+static void (*getPID)(dispatch_queue_t, void (^)(int));
 static Boolean (*sendCommand)(int, CFDictionaryRef);
 static void (*setElapsed)(double);
 static NSString *lastArt, *lastLine;
@@ -21,14 +24,16 @@ static void emit(NSDictionary *o) {
 
 static void refresh(void) {
     dispatch_queue_t q = dispatch_get_main_queue();
-    getPlaying(q, ^(Boolean playing) { getInfo(q, ^(CFDictionaryRef raw) {
+    getPID(q, ^(int pid) { getPlaying(q, ^(Boolean playing) { getInfo(q, ^(CFDictionaryRef raw) {
         NSDictionary *i = (__bridge NSDictionary *)raw;
         id (^v)(NSString *, Class) = ^id(NSString *k, Class c) {
             id x = i[[@"kMRMediaRemoteNowPlayingInfo" stringByAppendingString:k]];
             return [x isKindOfClass:c] ? x : nil;
         };
         NSString *title = v(@"Title", NSString.class);
-        if (!title.length) { lastArt = nil; emit(@{}); return; }
+        // A paused track stays as long as its app is open; macOS may keep reporting it after the app quits.
+        BOOL gone = pid > 0 && kill(pid, 0) != 0 && errno == ESRCH;
+        if (!title.length || gone) { lastArt = nil; emit(@{}); return; }
         NSMutableDictionary *o = [@{@"title": title, @"artist": v(@"Artist", NSString.class) ?: @"",
                                     @"playing": @(playing)} mutableCopy];
         NSNumber *dur = v(@"Duration", NSNumber.class), *el = v(@"ElapsedTime", NSNumber.class);
@@ -46,7 +51,7 @@ static void refresh(void) {
             if (![key isEqualToString:lastArt]) { lastArt = key; emit(@{@"art": key, @"image": [art base64EncodedStringWithOptions:0]}); }
         }
         emit(o);
-    }); });
+    }); }); });
 }
 
 // The state settles a moment after an event or a command, so look now and a few more times.
@@ -66,9 +71,10 @@ __attribute__((visibility("default"))) void chelka_stream(void *perl, void *cv) 
         void (*reg)(dispatch_queue_t) = h ? dlsym(h, "MRMediaRemoteRegisterForNowPlayingNotifications") : NULL;
         getInfo = h ? dlsym(h, "MRMediaRemoteGetNowPlayingInfo") : NULL;
         getPlaying = h ? dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") : NULL;
+        getPID = h ? dlsym(h, "MRMediaRemoteGetNowPlayingApplicationPID") : NULL;
         sendCommand = h ? dlsym(h, "MRMediaRemoteSendCommand") : NULL;
         setElapsed = h ? dlsym(h, "MRMediaRemoteSetElapsedTime") : NULL;
-        if (!reg || !getInfo || !getPlaying || !sendCommand || !setElapsed) exit(3);
+        if (!reg || !getInfo || !getPlaying || !getPID || !sendCommand || !setElapsed) exit(3);
         reg(dispatch_get_main_queue());
         for (NSString *n in @[@"InfoDidChange", @"ApplicationDidChange", @"ApplicationIsPlayingDidChange"])
             [NSNotificationCenter.defaultCenter addObserverForName:[NSString stringWithFormat:@"kMRMediaRemoteNowPlaying%@Notification", n]

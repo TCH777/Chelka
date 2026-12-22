@@ -349,7 +349,6 @@ final class NotchModel: ObservableObject {
             NSSound(named: "Glass")?.play()
             apply(TaskEvent(id: "timer", kind: .timer, title: "Время вышло", detail: "Таймер", state: .done))
         }
-        if track?.isStale(at: d) == true { track = nil }
         if isOpen || wing > 0 { now = d }
         if isOpen {
             if NSEvent.pressedMouseButtons == 0 { volume = Volume.get() }

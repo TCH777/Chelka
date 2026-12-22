@@ -2,7 +2,6 @@ import Foundation
 
 /// The system's "Now Playing" track, whichever app plays it.
 public struct PlayerInfo: Equatable, Sendable {
-    public static let hidePausedAfter: TimeInterval = 600
     public var title: String, artist: String, art: String?
     public var duration: Double?          // nil for live streams
     public var position: Double, rate: Double, playing: Bool
@@ -18,7 +17,6 @@ public struct PlayerInfo: Equatable, Sendable {
         let p = max(0, position + (playing ? now.timeIntervalSince(at) * rate : 0))
         return duration.map { min($0, p) } ?? p
     }
-    public func isStale(at now: Date) -> Bool { !playing && now.timeIntervalSince(received) > Self.hidePausedAfter }
 }
 
 public enum PlayerMessage: Equatable, Sendable {
