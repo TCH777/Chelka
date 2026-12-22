@@ -35,14 +35,16 @@ struct NotchView: View {
 
     var body: some View {
         let open = model.isOpen, size = model.panelSize
+        let radius: CGFloat = open ? 22 : model.chin > 0 ? 16 : 10
         ZStack(alignment: .top) {
-            UnevenRoundedRectangle(bottomLeadingRadius: open ? 22 : 10, bottomTrailingRadius: open ? 22 : 10).fill(.black)
+            Color.black
             content.frame(width: size.width, height: size.height).opacity(open ? 1 : 0)
             if !open, model.wing > 0 { wings }
         }
         .frame(width: open ? size.width : model.notchSize.width + model.wing * 2,
                height: open ? size.height : model.notchSize.height + model.chin, alignment: .top)
-        .clipped()
+        // Rounds the visible size: inside the stack a shape would grow to the hidden open content.
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: open)
         .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: model.wing)
@@ -53,6 +55,7 @@ struct NotchView: View {
 
     @ViewBuilder private var wings: some View {
         if let w = model.wingContent {
+            let isVolume = if case .volume = w { true } else { false }
             HStack(spacing: 0) {
                 Group {
                     switch w {
@@ -62,7 +65,8 @@ struct NotchView: View {
                     case .timer: Image(systemName: "timer").foregroundStyle(.orange)
                     case .music: Artwork(image: model.artwork, size: 22)
                     }
-                }.frame(width: model.wing)
+                }
+                .padding(.leading, isVolume ? 24 : 0).frame(width: model.wing, alignment: isVolume ? .leading : .center)
                 Spacer(minLength: 0)
                 Group {
                     switch w {
@@ -74,17 +78,17 @@ struct NotchView: View {
                     }
                 }
                 .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                .frame(width: model.wing - 6).padding(.trailing, 6)
+                .padding(.trailing, isVolume ? 18 : 0).frame(width: model.wing - 6, alignment: isVolume ? .trailing : .center).padding(.trailing, 6)
             }
             .font(.system(size: 14))
             .frame(width: model.notchSize.width + model.wing * 2, height: model.notchSize.height)
             .overlay(alignment: .bottom) {
                 if case .volume(let v) = w {
-                    let line = model.notchSize.width + model.wing * 2 - 40
+                    let line = model.notchSize.width + model.wing * 2 - 48
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.25))
                         Capsule().fill(.white).frame(width: line * v)
-                    }.frame(width: line, height: 4).offset(y: 9)
+                    }.frame(width: line, height: 4).offset(y: 7)
                 }
             }
         }

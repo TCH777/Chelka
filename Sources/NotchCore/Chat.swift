@@ -21,7 +21,7 @@ public enum ChatEvent: Equatable, Sendable {
         case "result":
             let text = j["result"] as? String ?? ""
             if j["is_error"] as? Bool == true || j["subtype"] as? String != "success" {
-                return .failed(ClaudeError.describe(text.lowercased().contains("limit") ? "rate_limit" : "", message: text))
+                return .failed(ClaudeError.describe(ClaudeError.code(text), message: text))
             }
             return .done(text)
         case "control_response": return (j["response"] as? [String: Any])?["request_id"] as? String == "remote" ? .ready : nil
@@ -84,11 +84,18 @@ public enum ChatEvent: Equatable, Sendable {
 }
 
 public enum ClaudeError {
+    public static let signIn = "нужно войти в Claude заново"
+    /// The final line has no error code, only words. An ended login also says "time limit", so look for it first.
+    static func code(_ text: String) -> String {
+        let t = text.lowercased()
+        if ["authenticat", "claude auth login", "/login", "oauth token"].contains(where: t.contains) { return "authentication_failed" }
+        return t.contains("limit") ? "rate_limit" : ""
+    }
     public static func describe(_ error: String, message: String?) -> String {
         switch error {
         case "rate_limit":
             return "достигнут лимит" + (message.flatMap(reset).map { ", сброс в \($0)" } ?? "")
-        case "authentication_failed", "oauth_org_not_allowed": return "нужно войти в Claude заново"
+        case "authentication_failed", "oauth_org_not_allowed": return signIn
         case "billing_error", "account_on_hold": return "проблема с оплатой"
         case "server_error": return "сервер Claude не отвечает"
         case "max_output_tokens": return "ответ слишком длинный"

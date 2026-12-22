@@ -91,3 +91,19 @@ public enum Percent {
         return Double(min(100, n)) / 100
     }
 }
+
+/// The volume keys as macOS reports them.
+public enum VolumeKey: Int, Sendable {
+    case up = 0, down = 1, mute = 7
+    /// `data1` of a system key event: the key in the upper half, 0xA for pressed and 0xB for released below.
+    public static func parse(_ data: Int) -> (key: VolumeKey, down: Bool)? {
+        guard let k = VolumeKey(rawValue: (data >> 16) & 0xFFFF) else { return nil }
+        switch (data >> 8) & 0xFF { case 0xA: return (k, true); case 0xB: return (k, false); default: return nil }
+    }
+    /// The same steps as in macOS: 16 for the whole range, or 64 fine ones.
+    public func next(from level: Double, fine: Bool) -> Double {
+        let n = fine ? 64.0 : 16.0, at = level * n
+        let to = self == .up ? (at + 0.01).rounded(.down) + 1 : (at - 0.01).rounded(.up) - 1
+        return min(1, max(0, to / n))
+    }
+}

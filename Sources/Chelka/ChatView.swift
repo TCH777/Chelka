@@ -60,6 +60,7 @@ struct ChatMessages: View {
                     Label("Дело: \(t.title)" + (due.map { ", " + TodoText.when($0.0, hasTime: $0.1, at: Date()) } ?? ""), systemImage: "checklist")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
+                if m.signIn { Button(chat.signingIn ? "Жду вход в браузере…" : "Войти") { chat.signIn() }.disabled(chat.signingIn) }
                 if !m.added { Button("Добавить в дела") { chat.addTodos(m.id) } }
                 ForEach(m.tasks.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 8) {

@@ -10,8 +10,11 @@ struct VolumeRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: value == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 20)
+            Button { model.toggleMute() } label: {
+                Image(systemName: value == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 12)).foregroundStyle(value == 0 ? .orange : .white).frame(width: 28, height: 24)
+                    .background(.white.opacity(0.14), in: Capsule()).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(value == 0 ? "Включить звук" : "Выключить звук").accessibilityLabel(value == 0 ? "Включить звук" : "Выключить звук")
             Track(value: value, label: "Громкость", live: true) { model.setVolume($0) }
             Group {
                 if model.editingVolume {
@@ -79,6 +82,9 @@ final class AppMenu: NSObject {
         l.target = target
         l.state = loginEnabled ? .on : .off
         m.addItem(withTitle: "Сочетания клавиш…", action: #selector(openShortcuts), keyEquivalent: "").target = target
+        if !VolumeKeys.allowed {
+            m.addItem(withTitle: "Убрать вторую панель громкости…", action: #selector(askVolumeKeys), keyEquivalent: "").target = target
+        }
         let zone = m.addItem(withTitle: "Куда наводить мышь", action: nil, keyEquivalent: ""), sub = NSMenu()
         for (r, name) in [(NotchGeometry.Reach.notch, "Только на чёлку"), (.wide, "На край экрана возле чёлки"), (.edge, "На весь верхний край экрана")] {
             let i = sub.addItem(withTitle: name, action: #selector(setReach(_:)), keyEquivalent: "")
@@ -104,6 +110,7 @@ final class AppMenu: NSObject {
         m.addItem(withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
+    @objc private func askVolumeKeys() { VolumeKeys.ask() }
     @objc private func setReach(_ i: NSMenuItem) {
         if let r = (i.representedObject as? String).flatMap(NotchGeometry.Reach.init) { NotchController.reach = r }
     }

@@ -6,7 +6,7 @@ import NotchCore
 final class ClaudeChat: ObservableObject {
     struct Message: Identifiable, Equatable {
         let id = UUID()
-        var mine: Bool, text: String, images: [NSImage] = [], failed = false, tasks: [Handoff] = [], todos: [TodoDraft] = [], sent: [Sent] = [], added = true
+        var mine: Bool, text: String, images: [NSImage] = [], failed = false, tasks: [Handoff] = [], todos: [TodoDraft] = [], sent: [Sent] = [], added = true, signIn = false
     }
     struct Sent: Equatable { var to: String, text: String, ok: Bool? = nil
     }
@@ -19,7 +19,14 @@ final class ClaudeChat: ObservableObject {
     var onFinish: (_ ok: Bool) -> Void = { _ in }
     private var process: Process?
     private var input: FileHandle?
-    private var session: String?
+    private var session: String? { didSet { if remembers, session != oldValue { UserDefaults.standard.set(session, forKey: "chat.session") } } }
+    /// Off in the self-test, which must not touch the person's conversation.
+    private var remembers = false
+    /// Goes on with the conversation from before the restart, so that Claude's chat list does not fill up with new ones.
+    func restore() {
+        if let id = UserDefaults.standard.string(forKey: "chat.session") { resume(id) }
+        remembers = true
+    }
     private var idle: Timer?
     private var raw = ""
     private var typed = false, pictures = false, awaiting = false
@@ -93,6 +100,7 @@ final class ClaudeChat: ObservableObject {
         draft = ""
         attachments = []
         pictures = !messages[messages.count - 1].images.isEmpty
+        unanswered = data
         begin(data)
     }
     /// Tells a chat something without touching what is being typed here.
@@ -106,6 +114,7 @@ final class ClaudeChat: ObservableObject {
         telling = t
         messages.append(Message(mine: true, text: t.shown))
         pictures = false
+        unanswered = nil
         begin(ChatEvent.message("Отправь через SendMessage в чат «\(t.chat)» этот текст дословно, потом одной фразой скажи, что отправлено:\n\(t.text)", images: []))
     }
     private func begin(_ data: Data) {
@@ -140,6 +149,36 @@ final class ClaudeChat: ObservableObject {
         quit()
         finish(error: messages.last?.text.isEmpty == true ? "Остановлено" : nil)
     }
+    @Published private(set) var signingIn = false
+    private var unanswered: Data?
+    /// Opens Claude's own sign-in page in the browser; the person signs in there, then the question is asked again.
+    func signIn() {
+        guard !signingIn, let bin = Self.binary() else { return }
+        let p = Process()
+        p.executableURL = bin
+        p.arguments = ["auth", "login"]
+        p.environment = ["HOME": NSHomeDirectory(), "USER": NSUserName(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        p.standardInput = Pipe()   // it also accepts a code here, so keep the pipe open while it waits
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { [weak self] p in
+            let ok = p.terminationStatus == 0
+            Task { @MainActor in self?.signedIn(ok) }
+        }
+        guard (try? p.run()) != nil else { return }
+        signingIn = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { if p.isRunning { p.terminate() } }
+    }
+    private func signedIn(_ ok: Bool) {
+        signingIn = false
+        guard ok, !busy else { return }
+        quit()   // a running copy still has the old login
+        guard let i = messages.indices.last, messages[i].signIn else { return }
+        messages[i].signIn = false
+        messages[i].failed = false
+        messages[i].text = "Вход выполнен"
+        if let d = unanswered { begin(d) }
+    }
     func addTodos(_ id: UUID) {
         guard let i = messages.firstIndex(where: { $0.id == id && !$0.added }) else { return }
         messages[i].added = true
@@ -158,6 +197,8 @@ final class ClaudeChat: ObservableObject {
     private func launch() -> Bool {
         guard let bin = Self.binary() else { return false }
         let dir = folder
+        // Claude Code deletes old conversations; then start a new one instead of failing.
+        if let id = session, !FileManager.default.fileExists(atPath: transcripts.appendingPathComponent(id + ".jsonl").path) { session = nil }
         projects = findProjects()
         chats = findChats()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -234,7 +275,7 @@ final class ClaudeChat: ObservableObject {
         case .session(let s): session = s
         case .delta(let t): raw += t; show(raw)
         case .done(let t): show(raw.isEmpty ? t : raw); if typed || Date() < asked { save(messages.last?.todos ?? []) } else if messages.last?.todos.isEmpty == false { messages[messages.count - 1].added = false }; finish(error: nil)
-        case .failed(let why): finish(error: "Не получилось: " + why)
+        case .failed(let why): finish(error: "Не получилось: " + why, signIn: why == ClaudeError.signIn)
         }
     }
     private func show(_ answer: String) {
@@ -358,7 +399,7 @@ final class ClaudeChat: ObservableObject {
     }
 
     private func told(_ ok: Bool) { let t = telling; telling = nil; t?.done(ok) }
-    private func finish(error: String?) {
+    private func finish(error: String?, signIn: Bool = false) {
         busy = false
         told(messages.last?.sent.contains { $0.ok == true } == true)
         defer { DispatchQueue.main.async { MainActor.assumeIsolated { self.nextTell() } } }
@@ -366,6 +407,7 @@ final class ClaudeChat: ObservableObject {
             let i = messages.count - 1
             messages[i].text += (messages[i].text.isEmpty ? "" : "\n") + error
             messages[i].failed = true
+            messages[i].signIn = signIn
         }
         onFinish(error == nil)
         // The process takes memory; the conversation continues later by its session id. A reply only reaches a live one.

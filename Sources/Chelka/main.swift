@@ -93,5 +93,15 @@ if !args.contains("--selftest"), !UserDefaults.standard.bool(forKey: "screen.ask
     UserDefaults.standard.set(true, forKey: "screen.asked")
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { Screenshot.askAccess() }
 }
+if !args.contains("--selftest") {
+    MainActor.assumeIsolated {
+        controller.model.chat.restore()
+        VolumeKeys.shared.start()
+        if !VolumeKeys.allowed, !UserDefaults.standard.bool(forKey: "volumeKeys.asked") {   // once; later from the menu
+            UserDefaults.standard.set(true, forKey: "volumeKeys.asked")
+            VolumeKeys.ask()
+        }
+    }
+}
 if args.contains("--selftest") { MainActor.assumeIsolated { controller.selfTest(chat: args.contains("--chat")) } }
 app.run()

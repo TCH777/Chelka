@@ -10,6 +10,10 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":false,"result":"Да"}"#), .done("Да"))
         XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit · resets 6:20pm (Asia/Yekaterinburg)"}"#), .failed("достигнут лимит, сброс в 18:20"))
     }
+    func testEndedLoginIsNotALimit() {
+        XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again"}"#), .failed(ClaudeError.signIn))
+        XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"Something else"}"#), .failed("ошибка Claude"))
+    }
     func testMessageIsOneLine() {
         let d = ChatEvent.message("а\nб", images: [Data([1])]); XCTAssertEqual(d.filter { $0 == 10 }.count, 1); XCTAssertEqual(d.last, 10)
     }

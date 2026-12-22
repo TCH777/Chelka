@@ -26,6 +26,14 @@ final class StatusTests: XCTestCase {
         let j = #"{"SPBluetoothDataType":[{"device_connected":[{"Мышь":{"device_minorType":"Mouse","device_batteryLevelMain":"9%"}},{"AirPods":{"device_minorType":"Headphones","device_batteryLevelLeft":"80%","device_batteryLevelRight":"75%"}}]}]}"#
         XCTAssertEqual(Headphones.parse(Data(j.utf8)), Headphones(name: "AirPods", detail: "Л 80% · П 75%")); XCTAssertNil(Headphones.parse(Data("{}".utf8)))
     }
+    func testVolumeKeys() {
+        XCTAssertTrue(VolumeKey.parse(0x0000_0A00).map { $0 == (.up, true) } == true); XCTAssertTrue(VolumeKey.parse(0x0001_0B00).map { $0 == (.down, false) } == true)
+        XCTAssertTrue(VolumeKey.parse(0x0007_0A01).map { $0 == (.mute, true) } == true); XCTAssertNil(VolumeKey.parse(0x0010_0A00)); XCTAssertNil(VolumeKey.parse(0x0002_0A00))
+        XCTAssertEqual(VolumeKey.up.next(from: 0.5, fine: false), 0.5625); XCTAssertEqual(VolumeKey.down.next(from: 0.5, fine: false), 0.4375)
+        XCTAssertEqual(VolumeKey.up.next(from: 0.51, fine: false), 0.5625); XCTAssertEqual(VolumeKey.down.next(from: 0.51, fine: false), 0.5)
+        XCTAssertEqual(VolumeKey.up.next(from: 0.5, fine: true), 0.515625)
+        XCTAssertEqual(VolumeKey.up.next(from: 1, fine: false), 1); XCTAssertEqual(VolumeKey.down.next(from: 0, fine: false), 0)
+    }
     func testPercent() {
         XCTAssertEqual(Percent.parse("72%"), 0.72); XCTAssertEqual(Percent.parse(" 150 "), 1); XCTAssertEqual(Percent.parse("0"), 0)
         for s in ["", "abc", "-5", "7.5"] { XCTAssertNil(Percent.parse(s), s) }

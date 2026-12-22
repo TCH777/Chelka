@@ -13,15 +13,30 @@ enum Volume {
         return ok && id != 0 ? id : nil
     }
     static func get() -> Double? {
+        guard let v = level() else { return nil }
+        return muted == true ? 0 : v
+    }
+    /// Nil when this output cannot be muted.
+    private static var muted: Bool? {
+        guard let d = device else { return nil }
+        var m = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+        var on = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectHasProperty(d, &m) && AudioObjectGetPropertyData(d, &m, 0, nil, &size, &on) == noErr ? on == 1 : nil
+    }
+    static func toggleMute() -> Bool {
+        guard let d = device, let was = muted else { return false }
+        var m = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+        var on = UInt32(was ? 0 : 1)
+        return AudioObjectSetPropertyData(d, &m, 0, nil, UInt32(MemoryLayout<UInt32>.size), &on) == noErr
+    }
+    /// The set level, even while muted.
+    static func level() -> Double? {
         guard let d = device else { return nil }
         var a = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyScopeOutput)
         var settable = DarwinBoolean(false)
         guard AudioObjectHasProperty(d, &a), AudioObjectIsPropertySettable(d, &a, &settable) == noErr, settable.boolValue else { return nil }
         var v = Float32(0), size = UInt32(MemoryLayout<Float32>.size)
         guard AudioObjectGetPropertyData(d, &a, 0, nil, &size, &v) == noErr else { return nil }
-        var m = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
-        var muted = UInt32(0), ms = UInt32(MemoryLayout<UInt32>.size)
-        if AudioObjectHasProperty(d, &m), AudioObjectGetPropertyData(d, &m, 0, nil, &ms, &muted) == noErr, muted == 1 { return 0 }
         return Double(v)
     }
     static func set(_ x: Double) {

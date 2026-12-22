@@ -48,6 +48,10 @@ extension NotchController {
                 Volume.set(volume)
                 await wait(1.9)
                 check("and goes away", !model.volumeFlash)
+                VolumeKeys.shared.press(.down, fine: true)
+                await wait(0.2)
+                check("volume key changes it a little", model.volumeFlash && abs((Volume.get() ?? -1) - VolumeKey.down.next(from: volume, fine: true)) < 0.01)
+                Volume.set(volume)
             }
             update { $0.hotkey() }
             await wait(0.5)
@@ -61,6 +65,12 @@ extension NotchController {
                 check("typed volume 31, got \(Int(((Volume.get() ?? -1) * 100).rounded()))", abs((Volume.get() ?? -1) - 0.31) < 0.02)
                 check("keyboard returned", !model.needsKeyboard && panel?.isKeyWindow == false)
                 model.setVolume(volume)
+                if volume > 0 {
+                    model.toggleMute(); await wait(0.2)
+                    let quiet = Volume.get() == 0 && model.volume == 0
+                    model.toggleMute(); await wait(0.2)
+                    check("speaker button mutes and brings the level back", quiet && abs((Volume.get() ?? -1) - volume) < 0.01)
+                }
             }
             model.section = .note
             await wait(0.5)
@@ -246,6 +256,11 @@ extension NotchController {
             check("never became the front app", !becameFront && NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier)
             check("restored", model.note == note)
             check("battery readable: \(Battery.read().map { "\($0.percent)%" } ?? "none")", Battery.read() != nil)
+            if let volume {
+                Volume.set(volume)   // whatever happened above, the person gets their level back
+                await wait(0.5)
+                check("volume is back at \(Int((volume * 100).rounded()))", abs((Volume.get() ?? -1) - volume) < 0.01)
+            }
             fflush(stdout)
             exit(failed == 0 ? 0 : 1)
         }

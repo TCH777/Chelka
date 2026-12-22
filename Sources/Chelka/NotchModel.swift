@@ -118,13 +118,17 @@ final class NotchModel: ObservableObject {
     }
     @Published private(set) var volumeFlash = false
     /// Room under the camera cutout for the volume line: at the cutout's own height it is hidden.
-    var chin: CGFloat { volumeFlash && volume != nil ? 16 : 0 }
+    var chin: CGFloat { volumeFlash && volume != nil ? 18 : 0 }
     func previewVolume(_ v: Double) { volume = v; volumeFlash = true }   // for snapshots
     private var flashEnd: Timer?
     private func volumeChanged() {
         let v = Volume.get()
         defer { volume = v }
         guard let v, let old = volume, abs(v - old) > 0.001 else { return }
+        flash()
+    }
+    /// A key press shows the level even when it is already at the end.
+    private func flash() {
         volumeFlash = true
         flashEnd?.invalidate()
         flashEnd = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
@@ -149,6 +153,18 @@ final class NotchModel: ObservableObject {
         track?.at = Date()
         now = Date()
         player.seek(seconds)
+    }
+    private var loud = 0.25
+    /// The second press brings back the same level.
+    func toggleMute() {
+        guard let level = Volume.level(), let now = Volume.get() else { return }
+        if now > 0 {
+            loud = now
+            if !Volume.toggleMute() { Volume.set(0) }
+        } else {
+            Volume.set(level > 0 ? level : loud)
+        }
+        volume = Volume.get()
     }
     func setVolume(_ v: Double) { volume = v; Volume.set(v) }
     private func opened() { now = Date(); volume = Volume.get(); readHeadphones() }
@@ -218,6 +234,7 @@ final class NotchModel: ObservableObject {
         volume = Volume.get()
         calendar.start()
         Volume.watch { [weak self] in self?.volumeChanged() }
+        VolumeKeys.shared.onPress = { [weak self] in self?.volume = Volume.get(); self?.flash() }
         startChat()
         cloud.start { [weak self] in self?.apply($0.event, at: $0.date) }
     }
