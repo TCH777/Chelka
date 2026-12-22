@@ -336,10 +336,9 @@ final class NotchModel: ObservableObject {
             apply(TaskEvent(id: "todo-" + t.id, kind: .timer, title: t.title, detail: "Дело", state: .done))
         }
         if let t = timer, t.left(at: d) <= 0 {
-            timer = t.next(at: d)
+            timer = nil
             NSSound(named: "Glass")?.play()
-            let title = t.phase == .work ? "Пора отдохнуть" : t.phase == .rest ? "Пора работать" : "Время вышло"
-            apply(TaskEvent(id: "timer", kind: .timer, title: title, detail: "Таймер", state: .done))
+            apply(TaskEvent(id: "timer", kind: .timer, title: "Время вышло", detail: "Таймер", state: .done))
         }
         if track?.isStale(at: d) == true { track = nil }
         if isOpen || wing > 0 { now = d }
@@ -347,9 +346,9 @@ final class NotchModel: ObservableObject {
             if NSEvent.pressedMouseButtons == 0 { volume = Volume.get() }
         }
     }
-    func startTimer(_ minutes: Double?) {
+    func startTimer(_ minutes: Double) {
         now = Date()
-        timer = minutes.map { Countdown(minutes: $0, at: now) } ?? .pomodoro(at: now)
+        timer = Countdown(minutes: minutes, at: now)
         section = nil
     }
     func toggleTimer() { now = Date(); timer?.toggle(at: now) }

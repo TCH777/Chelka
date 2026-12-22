@@ -59,7 +59,7 @@ struct NotchView: View {
                     case .volume(let v):
                         Image(systemName: v == 0 ? "speaker.slash.fill" : v < 0.34 ? "speaker.wave.1.fill" : v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")
                     case .waiting(let t), .task(let t): mark(t, 20)
-                    case .timer(let t): Image(systemName: t.phase == .rest ? "cup.and.saucer.fill" : "timer").foregroundStyle(.orange)
+                    case .timer: Image(systemName: "timer").foregroundStyle(.orange)
                     case .music: Artwork(image: model.artwork, size: 22)
                     }
                 }.frame(width: model.wing)
@@ -202,7 +202,7 @@ struct NotchView: View {
     private func timerRow(_ t: Countdown) -> some View {
         HStack(spacing: 6) {
             line("timer", .orange, Countdown.text(t.left(at: model.now)),
-                 t.isPaused ? "Пауза" : t.phase == .plain ? "Таймер" : t.phase == .work ? "Работа, потом отдых 5 минут" : "Отдых, потом снова работа")
+                 t.isPaused ? "Пауза" : "Таймер")
             Button(t.isPaused ? "Дальше" : "Пауза") { model.toggleTimer() }
             Button("Стоп") { model.stopTimer() }
         }
@@ -232,7 +232,7 @@ enum Snapshot {
             let m = NotchModel()
             if fill {
                 m.apply(TaskEvent(id: "1", kind: .claude, title: "site", detail: "Claude Code", state: .running))
-                if open { m.startTimer(nil) }
+                if open { m.startTimer(25) }
                 m.show(PlayerInfo(title: "Название трека", artist: "Исполнитель", art: nil, duration: 221, position: 83,
                                   rate: 1, playing: true, at: Date(), received: Date()), nil)
             }

@@ -56,12 +56,10 @@ final class TaskTests: XCTestCase {
         _ = d.update(["b.pdf", "c.zip.crdownload"])
         let e = d.update(["b.pdf"]); XCTAssertEqual(e.count, 1); XCTAssertNil(e[0].state)
     }
-    func testCountdownPauseAndPomodoro() {
+    func testCountdownPause() {
         var c = Countdown(minutes: 5, at: t0)
         c.toggle(at: t0 + 60); XCTAssertEqual(c.left(at: t0 + 500), 240)
-        c.toggle(at: t0 + 500); XCTAssertEqual(c.left(at: t0 + 510), 230); XCTAssertNil(c.next(at: t0))
-        let p = Countdown.pomodoro(at: t0)
-        XCTAssertEqual(p.next(at: t0)?.phase, .rest); XCTAssertEqual(p.next(at: t0)?.next(at: t0)?.phase, .work)
+        c.toggle(at: t0 + 500); XCTAssertEqual(c.left(at: t0 + 510), 230)
         XCTAssertEqual(Countdown.text(750), "12:30"); XCTAssertEqual(Countdown.text(3600), "1:00:00")
     }
 }

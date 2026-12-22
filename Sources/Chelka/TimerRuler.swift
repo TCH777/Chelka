@@ -43,7 +43,6 @@ struct TimerRuler: View {
             .accessibilityAdjustableAction { land(on: tape + ($0 == .increment ? 5 : -5)) }
             HStack(spacing: 6) {
                 Button("Начать") { model.startTimer(model.timerMinutes) }.foregroundStyle(.orange)
-                Button("25 + отдых 5") { model.startTimer(nil) }.help("25 минут работы, 5 отдыха, по кругу до «Стоп»")
                 Spacer()
                 Text(Countdown.text(model.timerMinutes * 60)).font(.system(size: 28, weight: .light, design: .rounded)).monospacedDigit()
                     .foregroundStyle(.orange).contentTransition(.numericText(value: model.timerMinutes))
