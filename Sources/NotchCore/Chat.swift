@@ -4,7 +4,8 @@ import Foundation
 public enum ChatEvent: Equatable, Sendable {
     case session(String), delta(String), done(String), failed(String)
     case part                                     // a new piece of the same answer
-    case ready                                    // the link to other computers is up, or will not be
+    case ready(linked: Bool)                      // the answer to a request to link with other computers
+    case link(Bool)                               // the link came up or was lost by itself
     case ask(id: String, tool: String, input: Data)   // may this tool run?
     case sent(ok: Bool)
     case peer(name: String, text: String)         // another chat has written
@@ -12,6 +13,8 @@ public enum ChatEvent: Equatable, Sendable {
     public static func parse(_ line: Data) -> ChatEvent? {
         guard let j = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
         switch j["type"] as? String {
+        case "system" where j["subtype"] as? String == "bridge_state":
+            switch j["state"] as? String { case "connected": return .link(true); case "failed", "disconnected": return .link(false); default: return nil }
         case "system": return j["subtype"] as? String == "init" ? (j["session_id"] as? String).map { .session($0) } : nil
         case "stream_event":
             if (j["event"] as? [String: Any])?["type"] as? String == "message_start" { return .part }
@@ -24,7 +27,9 @@ public enum ChatEvent: Equatable, Sendable {
                 return .failed(ClaudeError.describe(ClaudeError.code(text), message: text))
             }
             return .done(text)
-        case "control_response": return (j["response"] as? [String: Any])?["request_id"] as? String == "remote" ? .ready : nil
+        case "control_response":
+            guard let r = j["response"] as? [String: Any], r["request_id"] as? String == "remote" else { return nil }
+            return .ready(linked: r["subtype"] as? String == "success")
         case "control_request":
             guard let id = j["request_id"] as? String, let r = j["request"] as? [String: Any], r["subtype"] as? String == "can_use_tool",
                   let tool = r["tool_name"] as? String, let i = try? JSONSerialization.data(withJSONObject: r["input"] ?? [:]) else { return nil }

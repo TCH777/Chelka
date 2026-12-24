@@ -19,7 +19,8 @@ public struct Todo: Identifiable, Equatable, Sendable {
     }
     /// What the chat is told, word for word.
     public func closed(_ note: String, left: [String] = []) -> String {
-        "Пользователь закрыл через чёлку дело из вашего плана: «\(title)». Его заметка: \(note)\nУчти это в плане. Если вопросов нет, отвечать не нужно."
+        "Пользователь ответил через чёлку по делу из вашего плана: «\(title)». Его слова: \(note)\n"
+            + "Если это решение или разрешение, которого ты ждал, начинай делать сейчас. Если он пишет, что уже всё сделал сам, просто учти это в плане. Если непонятно или нужно подтверждение, спроси его здесь, в этом чате."
             + (left.isEmpty ? "" : "\n" + Self.report(left))
     }
     public static func saved(_ titles: [String]) -> String {
@@ -30,9 +31,14 @@ public struct Todo: Identifiable, Equatable, Sendable {
         "В чёлке открыты:\n" + titles.map { "- \($0)" }.joined(separator: "\n")
             + "\nКогда какое-то из них будет действительно сделано, отправь через SendMessage в чат «Чёлка» отдельной строкой: Готово: и название дела слово в слово. Тогда оно закроется."
     }
+    private static func plain(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+    /// The to-dos the assistant means; when it repeats another chat's words, only that chat's own ones.
+    public static func finished(_ d: DoneDraft, from chat: String?, in todos: [Todo]) -> Todo? {
+        let name = plain(d.title)
+        return name.isEmpty ? nil : todos.first { t in plain(t.title) == name && (chat == nil || t.chat?.compare(chat!, options: .caseInsensitive) == .orderedSame) }
+    }
     /// The to-dos a chat reports as finished: only its own ones, named exactly.
     public static func reported(_ text: String, from chat: String, in todos: [Todo]) -> [Todo] {
-        func plain(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
         let names = Set(text.split(separator: "\n").compactMap { l -> String? in
             let s = l.drop { !$0.isLetter && !$0.isNumber }
             guard s.lowercased().hasPrefix("готово:") else { return nil }

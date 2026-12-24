@@ -95,6 +95,7 @@ final class Todos: ObservableObject {
         return (try? store.save(r, commit: true)) != nil
     }
     func tick(_ t: Todo) {
+        guard removing[t.id] == nil else { return }
         if t.chat == nil { toggle(t); return }
         guard !done.contains(t.id), !sending.contains(t.id) else { return }   // the chat has been told already
         if closing == t.id { cancelClosing(); return }
@@ -109,6 +110,12 @@ final class Todos: ObservableObject {
         closing = nil
         closeNote = ""
         if !telling { toggle(t, note: note); return }
+        close(t, note: note)
+    }
+    /// Tells the chat of this to-do, and closes it once the chat has the note.
+    func close(_ t: Todo, note: String) {
+        guard isOpen(t) else { return }
+        unsent[t.id] = nil
         sending.insert(t.id)
         onClosed(t, note) { [weak self] ok in
             guard let self else { return }
@@ -120,12 +127,43 @@ final class Todos: ObservableObject {
     }
     /// Its own chat says that it is finished.
     func finish(_ t: Todo) {
-        guard let c = t.chat, !done.contains(t.id) else { return }
+        if let c = t.chat { finish(t, note: "сделано, сообщил чат «\(c)»") }
+    }
+    @discardableResult func finish(_ t: Todo, note: String) -> Bool {
+        guard isOpen(t) else { return false }
         if closing == t.id { cancelClosing() }
         unsent[t.id] = nil
-        toggle(t, note: "сделано, сообщил чат «\(c)»")
+        toggle(t, note: note)
+        return done.contains(t.id)
     }
-    func open(of chat: String, except id: String? = nil) -> [String] { items.filter { $0.chat == chat && $0.id != id && !done.contains($0.id) }.map(\.title) }
+    func isOpen(_ t: Todo) -> Bool { !done.contains(t.id) && !sending.contains(t.id) && removing[t.id] == nil }
+    func reopen(_ id: String) -> Bool {
+        if done.contains(id), let t = items.first(where: { $0.id == id }) { toggle(t); return !done.contains(id) }
+        guard !inMemory, let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
+        r.isCompleted = false
+        guard (try? store.save(r, commit: true)) != nil else { problem = "Не удалось вернуть дело"; return false }
+        reload()
+        return true
+    }
+    /// Deleted for good a few seconds later, so that a wrong click can be taken back.
+    @Published private(set) var removing: [String: Timer] = [:]
+    func remove(_ t: Todo) {
+        guard isOpen(t) else { return }
+        if closing == t.id { cancelClosing() }
+        removing[t.id] = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.removeNow(t) } }
+    }
+    func keep(_ t: Todo) { removing.removeValue(forKey: t.id)?.invalidate() }
+    private func removeNow(_ t: Todo) {
+        guard removing.removeValue(forKey: t.id) != nil else { return }
+        if !inMemory {
+            guard let r = store.calendarItem(withIdentifier: t.id) as? EKReminder else { reload(); return }
+            guard (try? store.remove(r, commit: true)) != nil else { problem = "Не удалось удалить дело"; return }
+        }
+        unsent[t.id] = nil
+        items.removeAll { $0.id == t.id }
+        reload()
+    }
+    func open(of chat: String, except id: String? = nil) -> [String] { items.filter { $0.chat == chat && $0.id != id && !done.contains($0.id) && removing[$0.id] == nil }.map(\.title) }
     func toggle(_ t: Todo, note: String? = nil) {
         let finish = !done.contains(t.id)
         if !inMemory {
@@ -153,6 +191,7 @@ struct TodoView: View {
     @ObservedObject var todos: Todos
     @FocusState private var focused: Bool
     @FocusState private var noting: Bool
+    @State private var over: String?
 
     var body: some View {
         let p = TodoText.parse(todos.draft, at: model.now)
@@ -200,6 +239,7 @@ struct TodoView: View {
                         Text(todos.unsent[t.id] != nil ? "Не отправлено: чат недоступен" : "Увидит «\(chat)»").lineLimit(1)
                             .foregroundStyle(todos.unsent[t.id] != nil ? .orange : .secondary)
                         Spacer(minLength: 0)
+                        Button("Удалить") { todos.remove(t) }.help("Убрать дело без заметки, чат об этом не узнает")
                         if todos.unsent[t.id] != nil { Button("Без отправки") { todos.close(t, telling: false) }.disabled(empty) }
                         Button(todos.unsent[t.id] != nil ? "Повторить" : "Закрыть дело") { todos.close(t) }.disabled(empty)
                     }.font(.system(size: 12))
@@ -208,23 +248,29 @@ struct TodoView: View {
         }
     }
     private func line(_ t: Todo) -> some View {
-        let done = todos.done.contains(t.id)
+        let done = todos.done.contains(t.id), gone = todos.removing[t.id] != nil
         return HStack(alignment: .top, spacing: 8) {
             Button { todos.tick(t) } label: {
                 Image(systemName: done ? "checkmark.circle.fill" : "circle").font(.system(size: 16)).foregroundStyle(done ? .green : .secondary)
                     .frame(width: 26, height: 30).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(done ? "Вернуть \(t.title)" : "Выполнено \(t.title)")
             VStack(alignment: .leading, spacing: 2) {
-                Text(t.title).fixedSize(horizontal: false, vertical: true).strikethrough(done).foregroundStyle(done ? .secondary : .primary)
+                Text(t.title).fixedSize(horizontal: false, vertical: true).strikethrough(done || gone).foregroundStyle(done || gone ? .secondary : .primary)
                 if let c = t.chat { Text(todos.sending.contains(t.id) ? "Отправляется в «\(c)»…" : todos.unsent[t.id] != nil && todos.closing != t.id ? "Не отправлено в «\(c)»" : c).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
             }.padding(.vertical, 7)
             Spacer(minLength: 6)
-            if let d = t.due {
+            if gone { Button("Вернуть") { todos.keep(t) }.font(.system(size: 12)).padding(.top, 2) }
+            else if over == t.id, todos.isOpen(t) {
+                Button { todos.remove(t) } label: { Image(systemName: "trash").font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 28, height: 28).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Удалить").accessibilityLabel("Удалить \(t.title)")
+            } else if let d = t.due {
                 Text(TodoText.when(d, hasTime: t.hasTime, at: model.now)).font(.system(size: 12)).monospacedDigit()
                     .foregroundStyle(t.isLate(at: model.now) && !done ? .orange : .secondary).fixedSize().padding(.top, 8)
             }
             Button { model.handTodo(t) } label: { ClaudeMark(size: 15).frame(width: 28, height: 28).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help("Передать Claude").accessibilityLabel("Передать Claude \(t.title)")
-        }.frame(minHeight: 32)
+        }.frame(minHeight: 32).contentShape(Rectangle())
+            .onHover { if $0 { over = t.id } else if over == t.id { over = nil } }
+            .contextMenu { if todos.isOpen(t) { Button("Удалить") { todos.remove(t) } } }
     }
 }

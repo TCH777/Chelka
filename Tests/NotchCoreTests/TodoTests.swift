@@ -47,6 +47,13 @@ final class TodoTests: XCTestCase {
         XCTAssertEqual(j, ["to": "Shop [a1b2]", "message": "слово в слово", "summary": "s"])
         XCTAssertNil(ChatEvent.exact(i, chat: "Shop 2", text: "y")); XCTAssertNil(ChatEvent.exact(Data(), chat: "Shop", text: "y"))
     }
+    func testAssistantCloses() {
+        let r = Handoff.split("Отлично.\n@@done {\"title\":\"Свет\",\"note\":\"починил\"}\n@@done {}\n@@do")
+        XCTAssertEqual(r.text, "Отлично."); XCTAssertEqual(r.done, [DoneDraft(title: "Свет", note: "починил")])
+        let l = [Todo(id: "1", title: "Свет", due: nil, hasTime: false), Todo(id: "2", title: "Свет", due: nil, hasTime: false, chat: "Shop")]
+        XCTAssertEqual(Todo.finished(r.done[0], from: nil, in: l)?.id, "1"); XCTAssertEqual(Todo.finished(r.done[0], from: "shop", in: l)?.id, "2")
+        XCTAssertNil(Todo.finished(r.done[0], from: "Другой", in: l)); XCTAssertNil(Todo.finished(DoneDraft(title: "Све", note: nil), from: nil, in: l)); XCTAssertNil(Todo.finished(DoneDraft(title: "«»", note: nil), from: nil, in: l))
+    }
     func testChatReportsDone() {
         let l = [Todo(id: "1", title: "Выбрать «белый» кабель, 2 м", due: nil, hasTime: false, chat: "Shop"),
                  Todo(id: "2", title: "Свет", due: nil, hasTime: false, chat: "Shop"), Todo(id: "3", title: "Свет", due: nil, hasTime: false)]

@@ -6,8 +6,9 @@ import NotchCore
 final class ClaudeChat: ObservableObject {
     struct Message: Identifiable, Equatable {
         let id = UUID()
-        var mine: Bool, text: String, images: [NSImage] = [], failed = false, tasks: [Handoff] = [], todos: [TodoDraft] = [], sent: [Sent] = [], added = true, signIn = false
+        var mine: Bool, text: String, images: [NSImage] = [], failed = false, tasks: [Handoff] = [], todos: [TodoDraft] = [], sent: [Sent] = [], added = true, signIn = false, closed: [Closed] = []
     }
+    struct Closed: Equatable { let id: String, title: String; var undone = false }
     struct Sent: Equatable { var to: String, text: String, ok: Bool? = nil
     }
     struct Attachment: Identifiable { let id = UUID(); let image: NSImage, data: Data }
@@ -39,6 +40,20 @@ final class ClaudeChat: ObservableObject {
     private var ready = false, held: [Data] = []
     var context: () -> String? = { nil }
     var onTodo: (TodoDraft) -> Void = { _ in }
+    /// Closes the to-dos the assistant names. `peer` is the chat whose message it was answering, `told` those that already know.
+    var onDone: (_ d: [DoneDraft], _ peer: String?, _ told: [String], _ failed: [String]) -> [Closed] = { _, _, _, _ in [] }
+    var onUndo: (String) -> Bool = { _ in false }
+    private var peer: String?
+    func undoClosed(_ message: UUID, _ id: String) {
+        guard let i = messages.firstIndex(where: { $0.id == message }), let k = messages[i].closed.firstIndex(where: { $0.id == id && !$0.undone }), onUndo(id) else { return }
+        messages[i].closed[k].undone = true
+    }
+    private func closeDone() {
+        guard telling == nil, let m = messages.last, !m.mine else { return }
+        let d = Handoff.split(raw).done
+        guard !d.isEmpty, typed || peer != nil else { return }
+        messages[messages.count - 1].closed = onDone(d, typed ? nil : peer, m.sent.filter { $0.ok == true }.map(\.to), m.sent.filter { $0.ok != true }.map(\.to))
+    }
     var onSaved: ([TodoDraft]) -> Void = { _ in }
     var onPeer: (_ chat: String, _ text: String) -> Void = { _, _ in }
     /// While other chats have to-dos here, they must be able to reach this one.
@@ -124,12 +139,38 @@ final class ClaudeChat: ObservableObject {
         messages.append(Message(mine: false, text: ""))
         idle?.invalidate()
         if process == nil, !launch() { finish(error: "Не нашёл Claude Code на этом Mac"); return }
+        if ready, !linked { connect() }   // perhaps there is internet by now
         if ready { write(data) } else { held.append(data) }
     }
     private let writer = DispatchQueue(label: "chat.input", qos: .userInitiated)
     private func write(_ d: Data) {
         nonisolated(unsafe) let pipe = input
         writer.async { try? pipe?.write(contentsOf: d) }
+    }
+    private var linked = false, retry: Timer?
+    /// Right after the Mac starts there may be no internet yet, so a refused link is asked for again.
+    private func connect() {
+        guard let p = process else { return }
+        ready = false
+        write(ChatEvent.connect(name: "Чёлка"))
+        // Without the internet or a suitable plan the chat still answers, it just sees this Mac only.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak p] in
+            MainActor.assumeIsolated { if let self, self.process === p, !self.ready { self.release() } }
+        }
+    }
+    private func setLinked(_ on: Bool, wait: TimeInterval = 15) {
+        if on != linked { NSLog("Chelka chat link %@", on ? "up" : "lost") }
+        linked = on
+        if on { retry?.invalidate(); retry = nil; return }
+        guard retry?.isValid != true else { return }
+        retry = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.process != nil, !self.linked else { return }
+                self.retry = nil
+                if !self.busy { self.connect() }
+                self.setLinked(false, wait: min(wait * 2, 300))
+            }
+        }
     }
     private func release() {
         ready = true
@@ -234,12 +275,11 @@ final class ClaudeChat: ObservableObject {
         guard (try? p.run()) != nil else { return false }
         process = p
         input = inp.fileHandleForWriting
-        ready = false
-        write(ChatEvent.connect(name: "Чёлка"))
-        // Without the internet or a suitable plan the chat still answers, it just sees this Mac only.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak p] in
-            MainActor.assumeIsolated { if let self, self.process === p, !self.ready { self.release() } }
-        }
+        retry?.invalidate()
+        retry = nil
+        linked = false
+        connect()
+        setLinked(false)
         return true
     }
 
@@ -252,8 +292,9 @@ final class ClaudeChat: ObservableObject {
             messages.append(Message(mine: false, text: ""))
         }
         switch e {
-        case .ready: if !ready { release() }; return
-        case .peer(let name, let text): onPeer(name, text); return
+        case .ready(let on): setLinked(on); if !ready { release() }; return
+        case .link(let on): setLinked(on); return
+        case .peer(let name, let text): peer = name; onPeer(name, text); return
         case .ask(let id, let tool, let data):
             var data = data, no = ChatEvent.refusal(tool: tool, typed: busy && typed, pictures: pictures)
             if no == nil, let t = telling {
@@ -271,10 +312,10 @@ final class ClaudeChat: ObservableObject {
         case .part: if !raw.isEmpty, !raw.hasSuffix("\n") { raw += "\n" }
         case .sent(let ok):
             if let i = messages.last?.sent.firstIndex(where: { $0.ok == nil }) { messages[messages.count - 1].sent[i].ok = ok; if ok { lastSentTo = messages[messages.count - 1].sent[i].to }; awaiting = awaiting || ok; if ok { asked = Date() + 10800 } }
-        case .ready, .ask, .peer: break
+        case .ready, .link, .ask, .peer: break
         case .session(let s): session = s
         case .delta(let t): raw += t; show(raw)
-        case .done(let t): show(raw.isEmpty ? t : raw); if typed || Date() < asked { save(messages.last?.todos ?? []) } else if messages.last?.todos.isEmpty == false { messages[messages.count - 1].added = false }; finish(error: nil)
+        case .done(let t): show(raw.isEmpty ? t : raw); if typed || Date() < asked { save(messages.last?.todos ?? []) } else if messages.last?.todos.isEmpty == false { messages[messages.count - 1].added = false }; if raw.isEmpty { raw = t }; closeDone(); finish(error: nil)
         case .failed(let why): finish(error: "Не получилось: " + why, signIn: why == ClaudeError.signIn)
         }
     }
@@ -393,7 +434,7 @@ final class ClaudeChat: ObservableObject {
         chats = findChats()
         session = id
         messages = Transcript.messages(d).map { m in
-            let r = m.mine ? (text: m.text, tasks: [], todos: []) : Handoff.split(m.text)
+            let r = m.mine ? (text: m.text, tasks: [], todos: [], done: []) : Handoff.split(m.text)
             return Message(mine: m.mine, text: r.text, images: m.images.compactMap { NSImage(data: $0) }, tasks: r.tasks, todos: r.todos)
         }
     }

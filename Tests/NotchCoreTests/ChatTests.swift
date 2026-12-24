@@ -14,6 +14,13 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again"}"#), .failed(ClaudeError.signIn))
         XCTAssertEqual(p(#"{"type":"result","subtype":"success","is_error":true,"result":"Something else"}"#), .failed("ошибка Claude"))
     }
+    func testRefusedLinkIsNotALink() {
+        XCTAssertEqual(p(#"{"type":"control_response","response":{"subtype":"success","request_id":"remote","response":{}}}"#), .ready(linked: true))
+        XCTAssertEqual(p(#"{"type":"control_response","response":{"subtype":"error","request_id":"remote","error":"Session creation failed"}}"#), .ready(linked: false))
+        XCTAssertNil(p(#"{"type":"control_response","response":{"subtype":"success","request_id":"other"}}"#))
+        XCTAssertEqual(p(#"{"type":"system","subtype":"bridge_state","state":"failed"}"#), .link(false)); XCTAssertEqual(p(#"{"type":"system","subtype":"bridge_state","state":"connected"}"#), .link(true))
+        XCTAssertNil(p(#"{"type":"system","subtype":"bridge_state","state":"ready"}"#))
+    }
     func testMessageIsOneLine() {
         let d = ChatEvent.message("а\nб", images: [Data([1])]); XCTAssertEqual(d.filter { $0 == 10 }.count, 1); XCTAssertEqual(d.last, 10)
     }
@@ -53,6 +60,6 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(ChatEvent.parse(l), .ask(id: "9", tool: "SendMessage", input: Data(#"{"to":"a"}"#.utf8)))
         XCTAssertTrue(String(decoding: ChatEvent.answer("9", input: Data(), refusal: "нет"), as: UTF8.self).contains("deny"))
         XCTAssertEqual(ChatEvent.parse(Data(#"{"type":"user","tool_use_result":{"success":true}}"#.utf8)), .sent(ok: true))
-        XCTAssertEqual(ChatEvent.parse(Data(#"{"type":"control_response","response":{"request_id":"remote","subtype":"error"}}"#.utf8)), .ready)
+        XCTAssertEqual(ChatEvent.parse(Data(#"{"type":"control_response","response":{"request_id":"remote","subtype":"error"}}"#.utf8)), .ready(linked: false))
     }
 }

@@ -145,6 +145,16 @@ extension NotchController {
                 model.chat.send()
                 for _ in 0..<40 where model.chat.busy { await wait(0.5) }
                 check("assistant adds a to-do: \(model.todos.items.first?.title ?? "-") \(model.chat.messages.last?.todos.first?.due ?? "-")", model.todos.items.contains { $0.hasTime && $0.title.lowercased().contains("банк") })
+                let list = ["Купить кабель «белый», 2 м", "Разобрать почту", "Оплатить хостинг"].enumerated().map { Todo(id: "c\($0.offset)", title: $0.element, due: nil, hasTime: false) }
+                model.todos.preview(list)
+                @MainActor func say(_ s: String) async { model.chat.draft = s; model.chat.send(); for _ in 0..<40 where model.chat.busy { await wait(0.5) } }
+                await say("Что у меня с кабелем и почтой? Почту я разобрал только наполовину")
+                check("question or half-done closes nothing: \(model.chat.messages.last?.text ?? "")", list.allSatisfy(model.todos.isOpen))
+                await say("Кабель взял вчера")
+                let m = model.chat.messages.last
+                check("assistant closes what is done: \(m?.closed.map(\.title) ?? []) | \(m?.text ?? "")", m?.closed.map(\.id) == ["c0"] && !model.todos.isOpen(list[0]) && model.todos.isOpen(list[1]) && model.todos.isOpen(list[2]))
+                if let m, let c = m.closed.first { model.chat.undoClosed(m.id, c.id) }
+                check("and it can be taken back", model.todos.isOpen(list[0]) && model.chat.messages.last?.closed.first?.undone == true)
             }
             let minutes = model.timerMinutes
             model.onOpen()
@@ -201,6 +211,15 @@ extension NotchController {
             model.todos.preview([own])
             model.todos.tick(own)
             check("own to-do closes at once", model.todos.done.contains("own") && model.todos.closing == nil)
+            let extra = Todo(id: "extra", title: "Лишнее", due: nil, hasTime: false, chat: "Чат")
+            model.todos.preview([extra])
+            model.todos.remove(extra)
+            check("deleted to-do can be taken back", model.todos.items.count == 1 && !model.todos.isOpen(extra))
+            model.todos.keep(extra)
+            check("and is open again", model.todos.isOpen(extra))
+            model.todos.remove(extra)
+            await wait(4.4)
+            check("then it is gone", model.todos.items.isEmpty && model.todos.removing.isEmpty)
             if CommandLine.arguments.contains("--peer") {   // needs a chat named «Приёмник тест» that answers
                 model.chat.folder = model.chat.folder.deletingLastPathComponent().appendingPathComponent("chat-test")
                 model.chat.reset()
@@ -236,6 +255,14 @@ extension NotchController {
                           model.tasks.contains { $0.id.hasPrefix("todo-") })
                     for _ in 0..<40 where model.chat.busy { await wait(0.25) }
                 } else { check("to-do knows its chat", false) }
+                let farm = Todo(id: "farm", title: "Запуск фермы, по моему сигналу", due: nil, hasTime: false, chat: "Приёмник тест")
+                model.todos.preview([farm])
+                model.chat.draft = "Передай в приёмник: ферму можно запускать"
+                model.chat.send()
+                for _ in 0..<60 where model.chat.busy { await wait(0.5) }
+                let told = model.chat.messages.last { !$0.mine && !$0.sent.isEmpty }
+                check("signal is sent and closes its to-do: \(told?.closed.map(\.title) ?? []) | \(told?.text ?? "-")", told?.sent.first?.ok == true && told?.closed.map(\.id) == ["farm"])
+                for _ in 0..<40 where model.chat.busy { await wait(0.25) }
                 let lost = Todo(id: "lost", title: "Проверка", due: nil, hasTime: false, chat: "Нет такого чата 7")
                 model.todos.preview([lost])
                 model.todos.tick(lost)

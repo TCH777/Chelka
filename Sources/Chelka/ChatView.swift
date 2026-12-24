@@ -41,7 +41,7 @@ struct ChatMessages: View {
                         .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
                 }
             }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 60)
-        } else if m.text.isEmpty, m.tasks.isEmpty, m.todos.isEmpty, m.sent.isEmpty {
+        } else if m.text.isEmpty, m.tasks.isEmpty, m.todos.isEmpty, m.sent.isEmpty, m.closed.isEmpty {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Думает…").foregroundStyle(.secondary) }
         } else {
             VStack(alignment: .leading, spacing: 4) {
@@ -59,6 +59,13 @@ struct ChatMessages: View {
                     let t = m.todos[i], due = TodoText.iso(t.due)
                     Label("Дело: \(t.title)" + (due.map { ", " + TodoText.when($0.0, hasTime: $0.1, at: Date()) } ?? ""), systemImage: "checklist")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+                ForEach(m.closed, id: \.id) { c in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Label((c.undone ? "Возвращено: " : "Закрыто: ") + c.title, systemImage: c.undone ? "arrow.uturn.backward" : "checkmark.circle")
+                            .foregroundStyle(.secondary)
+                        if !c.undone { Button("Вернуть") { chat.undoClosed(m.id, c.id) } }
+                    }.font(.system(size: 12))
                 }
                 if m.signIn { Button(chat.signingIn ? "Жду вход в браузере…" : "Войти") { chat.signIn() }.disabled(chat.signingIn) }
                 if !m.added { Button("Добавить в дела") { chat.addTodos(m.id) } }

@@ -210,6 +210,20 @@ final class NotchModel: ObservableObject {
                 self.apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, detail: "Дело закрыл чат «\(name)»", state: .done))
             }
         }
+        chat.onDone = { [weak self] list, peer, told, failed in
+            guard let self else { return [] }
+            func has(_ l: [String], _ c: String) -> Bool { l.contains { $0.compare(c, options: .caseInsensitive) == .orderedSame } }
+            return list.compactMap { d in
+                guard let t = Todo.finished(d, from: peer, in: self.todos.items.filter(self.todos.isOpen)) else { return nil }
+                let note = d.note ?? "сделано"
+                if let c = t.chat, peer == nil, !has(told, c) {
+                    if !has(failed, c) { self.todos.close(t, note: note) }   // its chat has to hear of it first
+                    return nil
+                }
+                return self.todos.finish(t, note: note) ? .init(id: t.id, title: t.title) : nil
+            }
+        }
+        chat.onUndo = { [weak self] id in self?.todos.reopen(id) == true }
         chat.isAwaited = { [weak self] in self?.todos.items.contains { $0.chat != nil } == true }
         chatReady = todos.$items.map { $0.contains { $0.chat != nil } }.removeDuplicates().filter { $0 }
             .merge(with: Timer.publish(every: 60, on: .main, in: .common).autoconnect().map { _ in true })
