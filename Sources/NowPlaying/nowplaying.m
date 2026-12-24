@@ -8,10 +8,11 @@
 
 static void (*getInfo)(dispatch_queue_t, void (^)(CFDictionaryRef));
 static void (*getPlaying)(dispatch_queue_t, void (^)(Boolean));
+static void (*getClient)(dispatch_queue_t, void (^)(id));
 static void (*getPID)(dispatch_queue_t, void (^)(int));
 static Boolean (*sendCommand)(int, CFDictionaryRef);
 static void (*setElapsed)(double);
-static NSString *lastArt, *lastLine;
+static NSString *lastArt, *lastLine, *app;
 
 static void emit(NSDictionary *o) {
     NSData *d = [NSJSONSerialization dataWithJSONObject:o options:NSJSONWritingSortedKeys error:nil];
@@ -24,6 +25,13 @@ static void emit(NSDictionary *o) {
 
 static void refresh(void) {
     dispatch_queue_t q = dispatch_get_main_queue();
+    // A page plays in a helper process; its parent is the browser.
+    if (getClient) getClient(q, ^(id c) {
+        NSString *found = nil;
+        for (NSString *k in @[@"parentApplicationBundleIdentifier", @"bundleIdentifier"])
+            if (!found.length && [c respondsToSelector:NSSelectorFromString(k)]) found = [c valueForKey:k];
+        app = [found isKindOfClass:NSString.class] ? [found copy] : nil;
+    });
     getPID(q, ^(int pid) { getPlaying(q, ^(Boolean playing) { getInfo(q, ^(CFDictionaryRef raw) {
         NSDictionary *i = (__bridge NSDictionary *)raw;
         id (^v)(NSString *, Class) = ^id(NSString *k, Class c) {
@@ -42,6 +50,9 @@ static void refresh(void) {
         if (dur && isfinite(dur.doubleValue)) o[@"duration"] = dur;
         if (el && isfinite(el.doubleValue)) o[@"elapsed"] = el;
         if (rate && isfinite(rate.doubleValue)) o[@"rate"] = rate;
+        if (app) o[@"app"] = app;
+        id num = i[@"kMRMediaRemoteNowPlayingInfoUniqueIdentifier"];
+        if (num) o[@"id"] = [num description];
         if (at) o[@"at"] = @(at.timeIntervalSince1970);
         NSData *art = v(@"ArtworkData", NSData.class);
         if (art.length && art.length < 8 << 20) {
@@ -72,6 +83,7 @@ __attribute__((visibility("default"))) void chelka_stream(void *perl, void *cv) 
         getInfo = h ? dlsym(h, "MRMediaRemoteGetNowPlayingInfo") : NULL;
         getPlaying = h ? dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") : NULL;
         getPID = h ? dlsym(h, "MRMediaRemoteGetNowPlayingApplicationPID") : NULL;
+        getClient = h ? dlsym(h, "MRMediaRemoteGetNowPlayingClient") : NULL;   // optional
         sendCommand = h ? dlsym(h, "MRMediaRemoteSendCommand") : NULL;
         setElapsed = h ? dlsym(h, "MRMediaRemoteSetElapsedTime") : NULL;
         if (!reg || !getInfo || !getPlaying || !getPID || !sendCommand || !setElapsed) exit(3);

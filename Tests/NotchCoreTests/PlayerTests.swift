@@ -32,4 +32,12 @@ final class PlayerTests: XCTestCase {
         XCTAssertEqual(playing(",\"playing\":1"), true)
         XCTAssertEqual(playing(",\"playing\":0,\"rate\":1"), false)
     }
+    func testPageTitles() {
+        for a in ["aser.pro", "video.sibnet.ru", "localhost.test:8080", "https://a.b/c"] { XCTAssertTrue(PageTitle.isAddress(a), a) }
+        for a in ["Название", "26 серия", "Mr. Robot", "Кино. Группа крови", ""] { XCTAssertFalse(PageTitle.isAddress(a), a) }
+        XCTAssertEqual(PageTitle.clean("«Рыцарь» 26 серия аниме смотреть онлайн"), "«Рыцарь» 26 серия")
+        XCTAssertEqual(PageTitle.clean("Смотреть фильм Мстители: Эра Альтрона онлайн бесплатно в хорошем качестве"), "Мстители: Эра Альтрона")
+        XCTAssertEqual(PageTitle.clean("(2) Клип - Google Chrome – Профиль"), "Клип"); XCTAssertEqual(PageTitle.clean("Смотреть онлайн"), "Смотреть онлайн")
+        XCTAssertEqual(PageTitle.clean("Как смотреть на звёзды"), "Как смотреть на звёзды")
+    }
 }

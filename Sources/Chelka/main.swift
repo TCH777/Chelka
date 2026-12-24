@@ -54,6 +54,14 @@ case "cloud-setup":   // prints the script for the cloud environment
 case "windows-setup":   // prints the installer for a Windows PC; the BOM lets old PowerShell read Cyrillic
     MainActor.assumeIsolated { print("\u{FEFF}" + (CloudWatcher.setupScript("windows-setup.template", "ps1") ?? "")) }
     exit(0)
+case "--player-check":   // what the notch shows for the current track; launched by `open` too
+    MainActor.assumeIsolated {
+        let c = PlayerController()
+        c.onChange = { t, _ in print(t.map { "\($0.title) | \($0.artist) | \($0.app ?? "-") | \($0.playing)" } ?? "nothing"); fflush(stdout) }
+        c.start()
+        RunLoop.main.run(until: Date() + 3)
+    }
+    exit(0)
 case "--screen-check":   // launched by `open`, so that the answer is about Chelka and not the terminal
     let f = NSTemporaryDirectory() + "chelka-check.png", p = Process(), e = Pipe()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-R0,0,8,8", f]; p.standardError = e

@@ -55,8 +55,8 @@ struct PlayerView: View {
             HStack(spacing: 12) {
                 Artwork(image: model.artwork, size: 48)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(info.title).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                    Text(info.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(info.title).font(.system(size: 13, weight: .medium)).lineLimit(info.artist.isEmpty ? 2 : 1).truncationMode(info.artist.isEmpty ? .middle : .tail).help(info.title)
+                    if !info.artist.isEmpty { Text(info.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
                 button("backward.fill", 15, "Предыдущий трек") { model.player.send(.previous) }

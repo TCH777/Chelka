@@ -13,7 +13,7 @@ cat > "$A/Contents/Info.plist" <<'P'
 <key>CFBundleName</key><string>Chelka</string>
 <key>CFBundleExecutable</key><string>Chelka</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.31</string>
+<key>CFBundleShortVersionString</key><string>0.32</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Чтобы показывать зеркало в чёлке. Видео не записывается.</string>

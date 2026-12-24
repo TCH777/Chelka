@@ -237,7 +237,7 @@ enum Snapshot {
             if fill {
                 m.apply(TaskEvent(id: "1", kind: .claude, title: "site", detail: "Claude Code", state: .running))
                 if open { m.startTimer(25) }
-                m.show(PlayerInfo(title: "Название трека", artist: "Исполнитель", art: nil, duration: 221, position: 83,
+                m.show(PlayerInfo(title: open ? "«Очень длинное название видео со страницы сайта, которое не помещается в две строки целиком» 26 серия" : "Название трека", artist: open ? "" : "Исполнитель", art: nil, duration: 221, position: 83,
                                   rate: 1, playing: true, at: Date(), received: Date()), nil)
             }
             if !open, !fill { m.previewVolume(0.66) }

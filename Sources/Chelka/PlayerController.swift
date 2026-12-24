@@ -10,6 +10,8 @@ final class PlayerController {
     private var failures = 0
     private var track: PlayerInfo?
     private var image: (key: String, picture: NSImage)?
+    private let names = PageNames()
+    private var retry: Timer?
     var onChange: (PlayerInfo?, NSImage?) -> Void = { _, _ in }
 
     func start() {
@@ -50,6 +52,17 @@ final class PlayerController {
         case .nothing: track = nil
         case .track(let t): track = t
         case .image(let k, let d): image = NSImage(data: d).map { (k, $0) }; return   // its track line follows
+        }
+        show()
+    }
+    private func show() {
+        var track = track
+        retry?.invalidate()
+        if let t = track {
+            if let n = names.name(for: t) { track?.title = n }
+            else if let a = t.app, PageTitle.browsers.contains(a), PageTitle.isAddress(t.title) {   // no window with a title yet
+                retry = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.show() } }
+            }
         }
         onChange(track, track?.art == image?.key ? image?.picture : nil)
     }
