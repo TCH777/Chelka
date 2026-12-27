@@ -283,18 +283,30 @@ final class ClaudeChat: ObservableObject {
         return true
     }
 
-    private func handle(_ e: ChatEvent) {
-        if case .delta = e, !busy {   // another chat has answered
-            typed = false; pictures = false; awaiting = false
-            busy = true
-            raw = ""
-            idle?.invalidate()
-            messages.append(Message(mine: false, text: ""))
+    /// Another chat has written. The turn is its own from the first moment: something typed before the reply starts
+    /// would otherwise get that reply, and its right to send messages would go to the other chat's text.
+    private func incoming() {
+        typed = false; pictures = false; awaiting = false
+        busy = true
+        raw = ""
+        idle?.invalidate()
+        let m = Message(mine: false, text: "")
+        messages.append(m)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+            MainActor.assumeIsolated { if let self, self.busy, !self.typed, self.messages.last == m { self.dropEmpty() } }
         }
+    }
+    /// Nothing was said about the other chat's message.
+    private func dropEmpty() {
+        finish(error: nil, quiet: true)
+        messages.removeLast()
+    }
+    private func handle(_ e: ChatEvent) {
+        if case .delta = e, !busy { incoming() }
         switch e {
         case .ready(let on): setLinked(on); if !ready { release() }; return
         case .link(let on): setLinked(on); return
-        case .peer(let name, let text): peer = name; onPeer(name, text); return
+        case .peer(let name, let text): if !busy { incoming() }; peer = name; onPeer(name, text); return
         case .ask(let id, let tool, let data):
             var data = data, no = ChatEvent.refusal(tool: tool, typed: busy && typed, pictures: pictures)
             if no == nil, let t = telling {
@@ -315,6 +327,7 @@ final class ClaudeChat: ObservableObject {
         case .ready, .link, .ask, .peer: break
         case .session(let s): session = s
         case .delta(let t): raw += t; show(raw)
+        case .done(let t) where !typed && raw.isEmpty && t.isEmpty && messages.last?.sent.isEmpty == true: dropEmpty()
         case .done(let t): show(raw.isEmpty ? t : raw); if typed || Date() < asked { save(messages.last?.todos ?? []) } else if messages.last?.todos.isEmpty == false { messages[messages.count - 1].added = false }; if raw.isEmpty { raw = t }; closeDone(); finish(error: nil)
         case .failed(let why): finish(error: "Не получилось: " + why, signIn: why == ClaudeError.signIn)
         }
@@ -440,7 +453,7 @@ final class ClaudeChat: ObservableObject {
     }
 
     private func told(_ ok: Bool) { let t = telling; telling = nil; t?.done(ok) }
-    private func finish(error: String?, signIn: Bool = false) {
+    private func finish(error: String?, signIn: Bool = false, quiet: Bool = false) {
         busy = false
         told(messages.last?.sent.contains { $0.ok == true } == true)
         defer { DispatchQueue.main.async { MainActor.assumeIsolated { self.nextTell() } } }
@@ -450,7 +463,7 @@ final class ClaudeChat: ObservableObject {
             messages[i].failed = true
             messages[i].signIn = signIn
         }
-        onFinish(error == nil)
+        if !quiet { onFinish(error == nil) }
         // The process takes memory; the conversation continues later by its session id. A reply only reaches a live one.
         idle = Timer.scheduledTimer(withTimeInterval: awaiting ? 10800 : 600, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { if let self, !self.busy, !self.isAwaited() { self.quit() } }

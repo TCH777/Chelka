@@ -40,24 +40,34 @@ extension NotchController {
                 }
             }
             defer { NSWorkspace.shared.notificationCenter.removeObserver(watch); NotificationCenter.default.removeObserver(active) }
-            let volume = model.volume, note = model.note
+            let volume = model.volume, note = model.note, light = Brightness.get()
             if let volume {
                 Volume.set(volume > 0.5 ? volume - 0.04 : volume + 0.04)
                 await wait(0.3)
-                check("volume change shows on the closed notch", model.volumeFlash && !model.isOpen)
+                check("volume change shows on the closed notch", model.flashing == .volume && !model.isOpen)
                 Volume.set(volume)
                 await wait(1.9)
-                check("and goes away", !model.volumeFlash)
+                check("and goes away", model.flashing == nil)
                 VolumeKeys.shared.press(.down, fine: true)
                 await wait(0.2)
-                check("volume key changes it a little", model.volumeFlash && abs((Volume.get() ?? -1) - VolumeKey.down.next(from: volume, fine: true)) < 0.01)
+                check("volume key changes it a little", model.flashing == .volume && abs((Volume.get() ?? -1) - VolumeKey.down.next(from: volume, fine: true)) < 0.01)
                 Volume.set(volume)
+            }
+            if let light {
+                await wait(0.4)   // the volume put back above still has to show and must not cover this
+                let key: VolumeKey = light > 0.5 ? .darker : .brighter
+                VolumeKeys.shared.press(key, fine: true)
+                await wait(0.2)
+                check("brightness key changes it a little and shows", model.flashing == .brightness && abs((Brightness.get() ?? -1) - key.next(from: light, fine: true)) < 0.01)
+                Brightness.set(light)
+                await wait(1.9)
+                check("brightness goes away", model.flashing == nil)
             }
             update { $0.hotkey() }
             await wait(0.5)
             check("opens", model.isOpen)
             if let volume {
-                model.beginVolumeEdit()
+                model.beginEdit(.volume)
                 await wait(0.5)
                 check("panel takes keyboard", panel?.isKeyWindow == true)
                 type([("3", 20), ("1", 18), ("\r", 36)])
@@ -287,6 +297,11 @@ extension NotchController {
                 Volume.set(volume)   // whatever happened above, the person gets their level back
                 await wait(0.5)
                 check("volume is back at \(Int((volume * 100).rounded()))", abs((Volume.get() ?? -1) - volume) < 0.01)
+            }
+            if let light {
+                Brightness.set(light)
+                await wait(0.3)
+                check("brightness is back", abs((Brightness.get() ?? -1) - light) < 0.02)
             }
             fflush(stdout)
             exit(failed == 0 ? 0 : 1)

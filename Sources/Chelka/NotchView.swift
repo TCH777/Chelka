@@ -55,22 +55,23 @@ struct NotchView: View {
 
     @ViewBuilder private var wings: some View {
         if let w = model.wingContent {
-            let isVolume = if case .volume = w { true } else { false }
+            let isLevel = if case .level = w { true } else { false }
             HStack(spacing: 0) {
                 Group {
                     switch w {
-                    case .volume(let v):
+                    case .level(.brightness, let v): Image(systemName: v < 0.5 ? "sun.min.fill" : "sun.max.fill")
+                    case .level(.volume, let v):
                         Image(systemName: v == 0 ? "speaker.slash.fill" : v < 0.34 ? "speaker.wave.1.fill" : v < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill")
                     case .waiting(let t), .task(let t): mark(t, 20)
                     case .timer: Image(systemName: "timer").foregroundStyle(.orange)
                     case .music: Artwork(image: model.artwork, size: 22)
                     }
                 }
-                .padding(.leading, isVolume ? 24 : 0).frame(width: model.wing, alignment: isVolume ? .leading : .center)
+                .padding(.leading, isLevel ? 24 : 0).frame(width: model.wing, alignment: isLevel ? .leading : .center)
                 Spacer(minLength: 0)
                 Group {
                     switch w {
-                    case .volume(let v): Text("\(Int((v * 100).rounded()))%")
+                    case .level(_, let v): Text("\(Int((v * 100).rounded()))%")
                     case .waiting: Text("ждёт").foregroundStyle(.orange)
                     case .timer(let t): Text(Countdown.text(t.left(at: model.now))).foregroundStyle(.orange)
                     case .task(let t): Text(elapsed(t))
@@ -78,12 +79,12 @@ struct NotchView: View {
                     }
                 }
                 .font(.system(size: 12, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.trailing, isVolume ? 18 : 0).frame(width: model.wing - 6, alignment: isVolume ? .trailing : .center).padding(.trailing, 6)
+                .padding(.trailing, isLevel ? 18 : 0).frame(width: model.wing - 6, alignment: isLevel ? .trailing : .center).padding(.trailing, 6)
             }
             .font(.system(size: 14))
             .frame(width: model.notchSize.width + model.wing * 2, height: model.notchSize.height)
             .overlay(alignment: .bottom) {
-                if case .volume(let v) = w {
+                if case .level(_, let v) = w {
                     let line = model.notchSize.width + model.wing * 2 - 48
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.25))
@@ -130,6 +131,7 @@ struct NotchView: View {
                 Spacer(minLength: 0)
             }.frame(height: 40)
             if let v = model.volume { VolumeRow(model: model, value: v).frame(height: 34) }
+            if let v = model.brightness { BrightnessRow(model: model, value: v).frame(height: 34) }
             Spacer(minLength: 0)
         }
         .buttonStyle(PillStyle())
@@ -240,7 +242,7 @@ enum Snapshot {
                 m.show(PlayerInfo(title: open ? "«Очень длинное название видео со страницы сайта, которое не помещается в две строки целиком» 26 серия" : "Название трека", artist: open ? "" : "Исполнитель", art: nil, duration: 221, position: 83,
                                   rate: 1, playing: true, at: Date(), received: Date()), nil)
             }
-            if !open, !fill { m.previewVolume(0.66) }
+            if !open, !fill { m.preview(section == .timer ? .brightness : .volume, 0.66) }
             m.isOpen = open
             m.section = section
             if section == .note { m.todos.preview([Todo(id: "1", title: "Позвонить в банк", due: Date() + 3600, hasTime: true), Todo(id: "2", title: "Сайт: проверить форму заказа на телефоне, поправить отступы в меню и показать мне результат перед публикацией (нужно моё согласие)", due: nil, hasTime: false, chat: "Правки сайта"), Todo(id: "3", title: "Купить кабель", due: Date() + 86400, hasTime: false)]); m.todos.tick(m.todos.items[1]) }
@@ -259,7 +261,7 @@ enum Snapshot {
             i.addRepresentation(rep)
             return i
         }
-        let images = [demo(false, nil, true), demo(false, nil, false), demo(true, .timer, true), demo(true, .chat, false), demo(true, .note, false), demo(true, .keys, false)]
+        let images = [demo(false, nil, true), demo(false, nil, false), demo(false, .timer, false), demo(true, .timer, true), demo(true, .chat, false), demo(true, .note, false), demo(true, .keys, false)]
         let r = ImageRenderer(content: VStack(spacing: 16) { ForEach(images.indices, id: \.self) { Image(nsImage: images[$0]) } }.background(.blue))
         r.scale = 2
         guard let cg = r.cgImage else { fatalError("no image") }

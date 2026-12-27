@@ -6,7 +6,6 @@ import SwiftUI
 struct VolumeRow: View {
     @ObservedObject var model: NotchModel
     let value: Double
-    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -16,25 +15,50 @@ struct VolumeRow: View {
                     .background(.white.opacity(0.14), in: Capsule()).contentShape(Rectangle())
             }.buttonStyle(.plain).help(value == 0 ? "Включить звук" : "Выключить звук").accessibilityLabel(value == 0 ? "Включить звук" : "Выключить звук")
             Track(value: value, label: "Громкость", live: true) { model.setVolume($0) }
-            Group {
-                if model.editingVolume {
-                    TextField("", text: $model.volumeDraft)
-                        .textFieldStyle(.plain).multilineTextAlignment(.center).focused($focused)
-                        .onSubmit { model.endVolumeEdit(commit: true) }
-                        .onExitCommand { model.endVolumeEdit(commit: false) }
-                        .onAppear { DispatchQueue.main.async { focused = true } }
-                        .onChange(of: focused) { was, now in if was, !now { model.endVolumeEdit(commit: true) } }
-                        .frame(width: 50, height: 24)
-                        .overlay(Capsule().stroke(.orange))
-                } else {
-                    Button { model.beginVolumeEdit() } label: {
-                        Text("\(Int((value * 100).rounded()))%").frame(width: 50, height: 24)
-                            .background(.white.opacity(0.14), in: Capsule()).contentShape(Capsule())
-                    }.buttonStyle(.plain).help("Нажмите, чтобы ввести число")
-                }
-            }
-            .font(.system(size: 12, weight: .medium)).monospacedDigit()
+            LevelNumber(model: model, level: .volume, value: value)
         }
+    }
+}
+
+struct BrightnessRow: View {
+    @ObservedObject var model: NotchModel
+    let value: Double
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sun.max.fill").font(.system(size: 12)).frame(width: 28, height: 24).accessibilityHidden(true)
+            Track(value: value, label: "Яркость", live: true) { model.setBrightness($0) }
+            LevelNumber(model: model, level: .brightness, value: value)
+        }
+    }
+}
+
+/// The percentage beside a slider; a click turns it into a field.
+struct LevelNumber: View {
+    @ObservedObject var model: NotchModel
+    let level: NotchModel.Level, value: Double
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if model.editing == level {
+                TextField("", text: $model.levelDraft)
+                    .textFieldStyle(.plain).multilineTextAlignment(.center).focused($focused)
+                    .onSubmit { model.endLevelEdit(commit: true) }
+                    .onExitCommand { model.endLevelEdit(commit: false) }
+                    .onAppear { DispatchQueue.main.async { focused = true } }
+                    // Clicking the other number has already moved the edit there: do not end that one.
+                    .onChange(of: focused) { was, now in if was, !now, model.editing == level { model.endLevelEdit(commit: true) } }
+                    .frame(width: 50, height: 24)
+                    .overlay(Capsule().stroke(.orange))
+            } else {
+                Button { model.beginEdit(level) } label: {
+                    Text("\(Int((value * 100).rounded()))%").frame(width: 50, height: 24)
+                        .background(.white.opacity(0.14), in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain).help("Нажмите, чтобы ввести число")
+            }
+        }
+        .font(.system(size: 12, weight: .medium)).monospacedDigit()
     }
 }
 
@@ -83,7 +107,7 @@ final class AppMenu: NSObject {
         l.state = loginEnabled ? .on : .off
         m.addItem(withTitle: "Сочетания клавиш…", action: #selector(openShortcuts), keyEquivalent: "").target = target
         if !VolumeKeys.allowed {
-            m.addItem(withTitle: "Убрать вторую панель громкости…", action: #selector(askVolumeKeys), keyEquivalent: "").target = target
+            m.addItem(withTitle: "Убрать вторую панель громкости и яркости…", action: #selector(askVolumeKeys), keyEquivalent: "").target = target
         }
         let zone = m.addItem(withTitle: "Куда наводить мышь", action: nil, keyEquivalent: ""), sub = NSMenu()
         for (r, name) in [(NotchGeometry.Reach.notch, "Только на чёлку"), (.wide, "На край экрана возле чёлки"), (.edge, "На весь верхний край экрана")] {

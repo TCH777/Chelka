@@ -92,9 +92,10 @@ public enum Percent {
     }
 }
 
-/// The volume keys as macOS reports them.
+/// The volume and brightness keys as macOS reports them.
 public enum VolumeKey: Int, Sendable {
-    case up = 0, down = 1, mute = 7
+    case up = 0, down = 1, brighter = 2, darker = 3, mute = 7
+    public var isBrightness: Bool { self == .brighter || self == .darker }
     /// `data1` of a system key event: the key in the upper half, 0xA for pressed and 0xB for released below.
     public static func parse(_ data: Int) -> (key: VolumeKey, down: Bool)? {
         guard let k = VolumeKey(rawValue: (data >> 16) & 0xFFFF) else { return nil }
@@ -103,7 +104,7 @@ public enum VolumeKey: Int, Sendable {
     /// The same steps as in macOS: 16 for the whole range, or 64 fine ones.
     public func next(from level: Double, fine: Bool) -> Double {
         let n = fine ? 64.0 : 16.0, at = level * n
-        let to = self == .up ? (at + 0.01).rounded(.down) + 1 : (at - 0.01).rounded(.up) - 1
+        let to = self == .up || self == .brighter ? (at + 0.01).rounded(.down) + 1 : (at - 0.01).rounded(.up) - 1
         return min(1, max(0, to / n))
     }
 }

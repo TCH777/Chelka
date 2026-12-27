@@ -28,7 +28,10 @@ final class StatusTests: XCTestCase {
     }
     func testVolumeKeys() {
         XCTAssertTrue(VolumeKey.parse(0x0000_0A00).map { $0 == (.up, true) } == true); XCTAssertTrue(VolumeKey.parse(0x0001_0B00).map { $0 == (.down, false) } == true)
-        XCTAssertTrue(VolumeKey.parse(0x0007_0A01).map { $0 == (.mute, true) } == true); XCTAssertNil(VolumeKey.parse(0x0010_0A00)); XCTAssertNil(VolumeKey.parse(0x0002_0A00))
+        XCTAssertTrue(VolumeKey.parse(0x0007_0A01).map { $0 == (.mute, true) } == true); XCTAssertNil(VolumeKey.parse(0x0010_0A00)); XCTAssertNil(VolumeKey.parse(0x0004_0A00))
+        XCTAssertTrue(VolumeKey.parse(0x0002_0A00).map { $0 == (.brighter, true) } == true); XCTAssertTrue(VolumeKey.parse(0x0003_0B00).map { $0 == (.darker, false) } == true)
+        XCTAssertEqual(VolumeKey.brighter.next(from: 0.5, fine: false), 0.5625); XCTAssertEqual(VolumeKey.darker.next(from: 0.5, fine: true), 0.484375)
+        XCTAssertTrue(VolumeKey.darker.isBrightness); XCTAssertFalse(VolumeKey.mute.isBrightness)
         XCTAssertEqual(VolumeKey.up.next(from: 0.5, fine: false), 0.5625); XCTAssertEqual(VolumeKey.down.next(from: 0.5, fine: false), 0.4375)
         XCTAssertEqual(VolumeKey.up.next(from: 0.51, fine: false), 0.5625); XCTAssertEqual(VolumeKey.down.next(from: 0.51, fine: false), 0.5)
         XCTAssertEqual(VolumeKey.up.next(from: 0.5, fine: true), 0.515625)

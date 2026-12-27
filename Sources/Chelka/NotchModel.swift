@@ -4,9 +4,10 @@ import NotchCore
 
 @MainActor
 final class NotchModel: ObservableObject {
+    enum Level { case volume, brightness }
     enum Section { case timer, mirror, note, chat, keys }
     static let width: CGFloat = 440, rowHeight: CGFloat = 46, maxRows = 5
-    @Published var isOpen = false { didSet { if !isOpen { section = nil; endVolumeEdit(commit: true); endTimeEdit(commit: true) } else if !oldValue { opened() } } }
+    @Published var isOpen = false { didSet { if !isOpen { section = nil; endLevelEdit(commit: true); endTimeEdit(commit: true) } else if !oldValue { opened() } } }
     @Published var notchSize = CGSize(width: 185, height: 32)
     @Published var section: Section? {
         didSet {
@@ -21,8 +22,9 @@ final class NotchModel: ObservableObject {
             onKeyboard(needsKeyboard)
         }
     }
-    @Published private(set) var editingVolume = false { didSet { if editingVolume != oldValue { onKeyboard(needsKeyboard) } } }
-    @Published var volumeDraft = ""
+    /// The level whose number is being typed.
+    @Published private(set) var editing: Level? { didSet { if editing != oldValue { onKeyboard(needsKeyboard) } } }
+    @Published var levelDraft = ""
     /// The timer's time while it is being typed.
     @Published var timeDraft: String? { didSet { if (timeDraft == nil) != (oldValue == nil) { onKeyboard(needsKeyboard) } } }
     func beginTimeEdit() { timeDraft = Countdown.text(timerMinutes * 60) }
@@ -79,7 +81,7 @@ final class NotchModel: ObservableObject {
     private var reminded: Set<String> = []
     private var headphonesRead = Date.distantPast
     var onKeyboard: (Bool) -> Void = { _ in }
-    var needsKeyboard: Bool { section == .note || section == .chat || section == .keys || editingVolume || timeDraft != nil }
+    var needsKeyboard: Bool { section == .note || section == .chat || section == .keys || editing != nil || timeDraft != nil }
     /// The panel ignores the cursor leaving while these are open; a click outside closes it.
     var holdsOpen: Bool { section == .mirror || needsKeyboard }
     @Published private(set) var tasks: [TaskItem] = [] { didSet { onResize() } }
@@ -88,6 +90,7 @@ final class NotchModel: ObservableObject {
     @Published private(set) var track: PlayerInfo? { didSet { if (track == nil) != (oldValue == nil) { onResize() } } }
     @Published private(set) var artwork: NSImage?
     @Published private(set) var volume: Double? { didSet { if (volume == nil) != (oldValue == nil) { onResize() } } }
+    @Published private(set) var brightness: Double? { didSet { if (brightness == nil) != (oldValue == nil) { onResize() } } }
     let mirror = Mirror()
     static let playerHeight: CGFloat = 84
     let player = PlayerController()
@@ -108,38 +111,40 @@ final class NotchModel: ObservableObject {
     }
     var active: TaskItem? { tasks.first { $0.state == .waiting || $0.state == .running } }
     /// What the closed notch shows. The icon always belongs to the text beside it.
-    enum Wing { case volume(Double), waiting(TaskItem), timer(Countdown), task(TaskItem), music }
+    enum Wing { case level(Level, Double), waiting(TaskItem), timer(Countdown), task(TaskItem), music }
     var wingContent: Wing? {
-        if volumeFlash, let volume { return .volume(volume) }
+        if let flashing, let v = value(flashing) { return .level(flashing, v) }
         if let a = active, a.state == .waiting { return .waiting(a) }
         if let timer { return .timer(timer) }
         if let a = active { return .task(a) }
         return track?.playing == true ? .music : nil
     }
-    @Published private(set) var volumeFlash = false
-    /// Room under the camera cutout for the volume line: at the cutout's own height it is hidden.
-    var chin: CGFloat { volumeFlash && volume != nil ? 18 : 0 }
-    func previewVolume(_ v: Double) { volume = v; volumeFlash = true }   // for snapshots
+    @Published private(set) var flashing: Level?
+    private func value(_ l: Level) -> Double? { l == .volume ? volume : brightness }
+    /// Room under the camera cutout for the level line: at the cutout's own height it is hidden.
+    var chin: CGFloat { flashing.flatMap(value) != nil ? 18 : 0 }
+    func preview(_ l: Level, _ v: Double) { if l == .volume { volume = v } else { brightness = v }; flashing = l }   // for snapshots
     private var flashEnd: Timer?
     private func volumeChanged() {
         let v = Volume.get()
         defer { volume = v }
         guard let v, let old = volume, abs(v - old) > 0.001 else { return }
-        flash()
+        flash(.volume)
     }
+    /// Brightness shows only on a key press: macOS keeps adjusting it to the light in the room.
     /// A key press shows the level even when it is already at the end.
-    private func flash() {
-        volumeFlash = true
+    private func flash(_ l: Level) {
+        flashing = l
         flashEnd?.invalidate()
         flashEnd = Timer.scheduledTimer(withTimeInterval: 1.6, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.volumeFlash = false }
+            MainActor.assumeIsolated { self?.flashing = nil }
         }
     }
-    var wing: CGFloat { volumeFlash ? 64 : active != nil || timer != nil ? 56 : track?.playing == true ? 40 : 0 }
+    var wing: CGFloat { flashing != nil ? 64 : active != nil || timer != nil ? 56 : track?.playing == true ? 40 : 0 }
     var panelSize: CGSize {
         CGSize(width: Self.width,
                height: notchSize.height + 6 + CGFloat(isEmpty ? 1 : rows) * Self.rowHeight
-                   + (track == nil ? 0 : Self.playerHeight) + sectionHeight + chatHeight + 44 + (volume == nil ? 0 : 34) + 50)
+                   + (track == nil ? 0 : Self.playerHeight) + sectionHeight + chatHeight + 44 + (volume == nil ? 0 : 34) + (brightness == nil ? 0 : 34) + 50)
     }
 
     func startPlayer() {
@@ -167,7 +172,8 @@ final class NotchModel: ObservableObject {
         volume = Volume.get()
     }
     func setVolume(_ v: Double) { volume = v; Volume.set(v) }
-    private func opened() { now = Date(); volume = Volume.get(); readHeadphones() }
+    func setBrightness(_ v: Double) { let b = max(Brightness.floor, v); brightness = b; Brightness.set(b) }
+    private func opened() { now = Date(); volume = Volume.get(); brightness = Brightness.get(); readHeadphones() }
 
     /// The panel hides for the picker, then comes back with the picture ready to ask about.
     func screenshot() {
@@ -248,18 +254,22 @@ final class NotchModel: ObservableObject {
         volume = Volume.get()
         calendar.start()
         Volume.watch { [weak self] in self?.volumeChanged() }
-        VolumeKeys.shared.onPress = { [weak self] in self?.volume = Volume.get(); self?.flash() }
+        VolumeKeys.shared.onPress = { [weak self] l in
+            if l == .volume { self?.volume = Volume.get() } else { self?.brightness = Brightness.get() }
+            self?.flash(l)
+        }
         startChat()
         cloud.start { [weak self] in self?.apply($0.event, at: $0.date) }
     }
-    func beginVolumeEdit() {
-        volumeDraft = String(Int(((volume ?? 0) * 100).rounded()))
-        editingVolume = true
+    func beginEdit(_ l: Level) {
+        endLevelEdit(commit: true)
+        levelDraft = String(Int(((value(l) ?? 0) * 100).rounded()))
+        editing = l
     }
-    func endVolumeEdit(commit: Bool) {
-        guard editingVolume else { return }
-        editingVolume = false
-        if commit, let v = Percent.parse(volumeDraft) { setVolume(v) }
+    func endLevelEdit(commit: Bool) {
+        guard let l = editing else { return }
+        editing = nil
+        if commit, let v = Percent.parse(levelDraft) { if l == .volume { setVolume(v) } else { setBrightness(v) } }
     }
 
     private func readHeadphones() {
@@ -382,7 +392,7 @@ final class NotchModel: ObservableObject {
         }
         if isOpen || wing > 0 { now = d }
         if isOpen {
-            if NSEvent.pressedMouseButtons == 0 { volume = Volume.get() }
+            if NSEvent.pressedMouseButtons == 0 { volume = Volume.get(); brightness = Brightness.get() }
         }
     }
     func startTimer(_ minutes: Double) {
