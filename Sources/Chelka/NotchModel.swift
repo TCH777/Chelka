@@ -197,6 +197,11 @@ final class NotchModel: ObservableObject {
         section = .chat
         return true
     }
+    private var answered: Set<String> = []   // to-dos the last message named itself
+    private func todoLeft(_ t: Todo, _ what: String) {
+        todos.setAnswer(t.id, .left(what))
+        apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, detail: "Не закончено", state: .waiting))
+    }
     private func startChat() {
         chatWatch = chat.$messages.map(\.isEmpty).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.onResize() }
         chat.context = { [weak self] in self.map { Assistant.context($0.tasks.filter { $0.kind.isAgent }, todos: $0.todos.items, at: Date()) } }
@@ -211,6 +216,11 @@ final class NotchModel: ObservableObject {
         }
         chat.onPeer = { [weak self] name, text in
             guard let self else { return }
+            self.answered = []
+            for (t, what) in Todo.unfinished(text, from: name, in: self.todos.items.filter(self.todos.canHear)) {
+                self.answered.insert(t.id)
+                self.todoLeft(t, what)
+            }
             for t in Todo.reported(text, from: name, in: self.todos.items) where !self.todos.done.contains(t.id) {
                 self.todos.finish(t)
                 self.apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, detail: "Дело закрыл чат «\(name)»", state: .done))
@@ -223,10 +233,19 @@ final class NotchModel: ObservableObject {
                 guard let t = Todo.finished(d, from: peer, in: self.todos.items.filter(self.todos.isOpen)) else { return nil }
                 let note = d.note ?? "сделано"
                 if let c = t.chat, peer == nil, !has(told, c) {
-                    if !has(failed, c) { self.todos.close(t, note: note) }   // its chat has to hear of it first
-                    return nil
+                    if d.force { self.todos.close(t, note: note) }
+                    else if !has(failed, c) { self.todos.reply(t, note: note) }
+                    return d.force ? .init(id: t.id, title: t.title) : nil
                 }
+                if t.chat != nil, peer == nil, !d.force { self.todos.setAnswer(t.id, .waiting); return nil }   // told; now it is the chat's turn
                 return self.todos.finish(t, note: note) ? .init(id: t.id, title: t.title) : nil
+            }
+        }
+        chat.onLeft = { [weak self] list, peer in
+            guard let self else { return }
+            for d in list {
+                guard let t = Todo.finished(d, from: peer, in: self.todos.items.filter(self.todos.isOpen)), !self.answered.contains(t.id) else { continue }
+                self.todoLeft(t, d.note ?? "ещё не закончено")
             }
         }
         chat.onUndo = { [weak self] id in self?.todos.reopen(id) == true }
@@ -234,9 +253,17 @@ final class NotchModel: ObservableObject {
         chatReady = todos.$items.map { $0.contains { $0.chat != nil } }.removeDuplicates().filter { $0 }
             .merge(with: Timer.publish(every: 60, on: .main, in: .common).autoconnect().map { _ in true })
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.chat.keepReady() }
-        todos.onClosed = { [weak self] t, note, done in
+        todos.onReply = { [weak self] t, note, done in
             guard let self, let name = t.chat else { return }
-            self.chat.tell(name, t.closed(note, left: self.todos.open(of: name, except: t.id)), shown: "Закрыто: \(t.title)\nЗаметка: \(note)", done: done)
+            self.apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, state: nil))
+            self.chat.tell(name, t.replied(note, left: self.todos.open(of: name, except: t.id)), shown: "Ответ по делу: \(t.title)\n\(note)", done: done)
+        }
+        todos.onClosed = { [weak self] t, note in
+            guard let self, let name = t.chat else { return }
+            self.apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, state: nil))
+            self.chat.tell(name, t.closed(note, left: self.todos.open(of: name, except: t.id)), shown: "Закрыто: \(t.title)" + (note.isEmpty ? "" : "\nЗаметка: \(note)")) { [weak self] ok in
+                if !ok { self?.apply(TaskEvent(id: "todo-\(t.id)", kind: .command, title: t.title, detail: "Дело закрыто", state: .failed, note: "чат об этом не узнал")) }
+            }
         }
         todosWatch = todos.$items.receive(on: RunLoop.main).map { [weak self] _ in self?.todos.listHeight ?? 0 }.removeDuplicates()
             .sink { [weak self] _ in self?.objectWillChange.send(); self?.onResize() }

@@ -42,6 +42,8 @@ final class ClaudeChat: ObservableObject {
     var onTodo: (TodoDraft) -> Void = { _ in }
     /// Closes the to-dos the assistant names. `peer` is the chat whose message it was answering, `told` those that already know.
     var onDone: (_ d: [DoneDraft], _ peer: String?, _ told: [String], _ failed: [String]) -> [Closed] = { _, _, _, _ in [] }
+    /// What another chat says is not finished yet.
+    var onLeft: (_ d: [DoneDraft], _ peer: String) -> Void = { _, _ in }
     var onUndo: (String) -> Bool = { _ in false }
     private var peer: String?
     func undoClosed(_ message: UUID, _ id: String) {
@@ -50,7 +52,8 @@ final class ClaudeChat: ObservableObject {
     }
     private func closeDone() {
         guard telling == nil, let m = messages.last, !m.mine else { return }
-        let d = Handoff.split(raw).done
+        let r = Handoff.split(raw), d = r.done
+        if !typed, let peer, !r.left.isEmpty { onLeft(r.left, peer) }
         guard !d.isEmpty, typed || peer != nil else { return }
         messages[messages.count - 1].closed = onDone(d, typed ? nil : peer, m.sent.filter { $0.ok == true }.map(\.to), m.sent.filter { $0.ok != true }.map(\.to))
     }
@@ -447,7 +450,7 @@ final class ClaudeChat: ObservableObject {
         chats = findChats()
         session = id
         messages = Transcript.messages(d).map { m in
-            let r = m.mine ? (text: m.text, tasks: [], todos: [], done: []) : Handoff.split(m.text)
+            let r = m.mine ? (text: m.text, tasks: [], todos: [], done: [], left: []) : Handoff.split(m.text)
             return Message(mine: m.mine, text: r.text, images: m.images.compactMap { NSImage(data: $0) }, tasks: r.tasks, todos: r.todos)
         }
     }

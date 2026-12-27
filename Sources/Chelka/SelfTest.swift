@@ -252,13 +252,25 @@ extension NotchController {
                     model.chat.draft = "недописанное"
                     model.todos.tick(t)
                     model.todos.close(t)
+                    model.todos.reply(t)
                     check("closing needs a note", model.todos.closing == t.id && !model.todos.done.contains(t.id) && model.todos.sending.isEmpty)
                     model.todos.closeNote = "сделано, взял «белый» [2 м]"
-                    model.todos.close(t)
-                    for _ in 0..<60 where !model.todos.done.contains(t.id) && model.todos.unsent.isEmpty { await wait(0.25) }
+                    model.todos.reply(t)
+                    for _ in 0..<60 where model.todos.sending.contains(t.id) && model.todos.unsent.isEmpty { await wait(0.25) }
                     let s = model.chat.messages.last?.sent.first
-                    check("chat is told word for word: \(s?.text ?? "-")", model.todos.done.contains(t.id) && s?.ok == true && s?.text.hasPrefix(t.closed("сделано, взял «белый» [2 м]")) == true)
+                    check("chat is told word for word: \(s?.text ?? "-")", model.todos.items.first { $0.id == t.id }?.answer != nil && s?.ok == true && s?.text.hasPrefix(t.replied("сделано, взял «белый» [2 м]")) == true)
                     check("typed text is kept", model.chat.draft == "недописанное")
+                    @MainActor func left(_ id: String) -> String? { if case .left(let w)? = model.todos.items.first(where: { $0.id == id })?.answer { w } else { nil } }
+                    for _ in 0..<120 where left(t.id) == nil && model.todos.canHear(t) { await wait(0.25) }
+                    check("chat's answer is in the to-do, still open: \(left(t.id) ?? "-")", left(t.id)?.contains("чек") == true && model.todos.isOpen(t))
+                    check("it is shown as waiting for the person", model.tasks.first { $0.id == "todo-" + t.id }?.state == .waiting)
+                    for _ in 0..<40 where model.chat.busy { await wait(0.25) }
+                    if let now = model.todos.items.first(where: { $0.id == t.id }) {
+                        model.todos.tick(now)
+                        model.todos.close(now)
+                        check("closing by hand is at once and needs no second note", model.todos.done.contains(t.id) && model.todos.sending.isEmpty)
+                        check("nothing waits for the person any more", !model.tasks.contains { $0.id == "todo-" + t.id })
+                    }
                     // The chat now reports the other one, to a process that nobody has typed into.
                     for _ in 0..<120 where model.todos.items.contains(where: { $0.chat != nil && !model.todos.done.contains($0.id) }) { await wait(0.25) }
                     check("chat closed its own to-do: \(model.tasks.first { $0.id.hasPrefix("todo-") }.map { "\($0.title), \($0.detail)" } ?? "-")",
@@ -271,18 +283,20 @@ extension NotchController {
                 model.chat.send()
                 for _ in 0..<60 where model.chat.busy { await wait(0.5) }
                 let told = model.chat.messages.last { !$0.mine && !$0.sent.isEmpty }
-                check("signal is sent and closes its to-do: \(told?.closed.map(\.title) ?? []) | \(told?.text ?? "-")", told?.sent.first?.ok == true && told?.closed.map(\.id) == ["farm"])
+                check("signal is sent, its to-do waits for the chat: \(told?.text ?? "-")", told?.sent.first?.ok == true && told?.closed.isEmpty == true && model.todos.items.first?.answer != nil)
+                for _ in 0..<120 { if case .left? = model.todos.items.first?.answer { break }; await wait(0.25) }
+                check("free-form answer lands in the to-do too: \(String(describing: model.todos.items.first?.answer))", { if case .left? = model.todos.items.first?.answer { true } else { false } }() && model.todos.items.first.map(model.todos.isOpen) == true)
                 for _ in 0..<40 where model.chat.busy { await wait(0.25) }
                 let lost = Todo(id: "lost", title: "Проверка", due: nil, hasTime: false, chat: "Нет такого чата 7")
                 model.todos.preview([lost])
                 model.todos.tick(lost)
                 model.todos.closeNote = "готово"
-                model.todos.close(lost)
+                model.todos.reply(lost)
                 for _ in 0..<120 where model.todos.unsent["lost"] == nil && !model.todos.done.contains("lost") { await wait(0.25) }
                 print("     said:", model.chat.messages.last?.text ?? "")
                 check("unreachable chat keeps the to-do and note", model.todos.unsent["lost"] == "готово" && model.todos.closeNote == "готово" && !model.todos.done.contains("lost"))
-                model.todos.close(lost, telling: false)
-                check("closes without telling", model.todos.done.contains("lost"))
+                model.todos.close(lost)
+                check("closes at once when told to", model.todos.done.contains("lost"))
             }
             model.chat.reset()
             model.chat.draft = ""

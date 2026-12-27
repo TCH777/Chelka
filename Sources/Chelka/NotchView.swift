@@ -245,7 +245,7 @@ enum Snapshot {
             if !open, !fill { m.preview(section == .timer ? .brightness : .volume, 0.66) }
             m.isOpen = open
             m.section = section
-            if section == .note { m.todos.preview([Todo(id: "1", title: "Позвонить в банк", due: Date() + 3600, hasTime: true), Todo(id: "2", title: "Сайт: проверить форму заказа на телефоне, поправить отступы в меню и показать мне результат перед публикацией (нужно моё согласие)", due: nil, hasTime: false, chat: "Правки сайта"), Todo(id: "3", title: "Купить кабель", due: Date() + 86400, hasTime: false)]); m.todos.tick(m.todos.items[1]) }
+            if section == .note { m.todos.preview([Todo(id: "1", title: "Позвонить в банк", due: Date() + 3600, hasTime: true), Todo(id: "2", title: "Сайт: проверить форму заказа на телефоне, поправить отступы в меню и показать мне результат перед публикацией (нужно моё согласие)", due: nil, hasTime: false, chat: "Правки сайта", answer: .left("форма работает, отступы в меню ещё не поправлены")), Todo(id: "3", title: "Купить кабель", due: Date() + 86400, hasTime: false)]); m.todos.tick(m.todos.items[1]) }
             if section == .chat { m.chat.preview([.init(mine: true, text: "Как по-английски «чёлка» у макбука?"), .init(mine: false, text: "**Notch** — так называют вырез под камеру."), .init(mine: true, text: "Передай в сайт: поменять меню"), .init(mine: false, text: "Подготовил задачу.", tasks: [Handoff(project: nil, task: "Поменяй меню на главной странице.")])]) }
             let size = CGSize(width: NotchModel.width, height: open ? m.panelSize.height : 32 + m.chin)
             let h = NSHostingView(rootView: NotchView(model: m))

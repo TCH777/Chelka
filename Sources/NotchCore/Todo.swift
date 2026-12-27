@@ -4,7 +4,12 @@ public struct Todo: Identifiable, Equatable, Sendable {
     public var id: String, title: String, due: Date?, hasTime: Bool
     /// The Claude chat this to-do came from; it is told when the to-do is closed.
     public var chat: String?
-    public init(id: String, title: String, due: Date?, hasTime: Bool, chat: String? = nil) { self.id = id; self.title = title; self.due = due; self.hasTime = hasTime; self.chat = chat }
+    /// What came of the person's last reply to that chat.
+    public var answer: Answer?
+    public enum Answer: Equatable, Sendable { case waiting, left(String) }
+    public init(id: String, title: String, due: Date?, hasTime: Bool, chat: String? = nil, answer: Answer? = nil) {
+        self.id = id; self.title = title; self.due = due; self.hasTime = hasTime; self.chat = chat; self.answer = answer
+    }
 
     /// Reminders has no field for the chat, so it is a line of the reminder's own notes.
     static let mark = "Чат Claude: "
@@ -17,10 +22,37 @@ public struct Todo: Identifiable, Equatable, Sendable {
         if let closing { l.append("Заметка: " + closing) }
         return l.joined(separator: "\n")
     }
-    /// What the chat is told, word for word.
-    public func closed(_ note: String, left: [String] = []) -> String {
+    static let waits = "Ждём ответ чата", said = "Ответ чата: "
+    public static func answer(in notes: String?) -> Answer? {
+        for l in notes?.split(separator: "\n") ?? [] {
+            if l == waits { return .waiting }
+            if l.hasPrefix(said) { return .left(String(l.dropFirst(said.count))) }
+        }
+        return nil
+    }
+    /// The same notes with the state of the reply replaced.
+    public static func notes(_ old: String?, answer: Answer?) -> String {
+        var l = (old ?? "").components(separatedBy: "\n").filter { $0 != waits && !$0.hasPrefix(said) }
+        if l == [""] { l = [] }
+        switch answer {
+        case .waiting: l.append(waits)
+        case .left(let s): l.append(said + s.replacingOccurrences(of: "\n", with: " "))
+        case nil: break
+        }
+        return l.joined(separator: "\n")
+    }
+    /// A reply: the to-do stays open until the chat answers or the person closes it.
+    public func replied(_ note: String, left: [String] = []) -> String {
         "Пользователь ответил через чёлку по делу из вашего плана: «\(title)». Его слова: \(note)\n"
-            + "Если это решение или разрешение, которого ты ждал, начинай делать сейчас. Если он пишет, что уже всё сделал сам, просто учти это в плане. Если непонятно или нужно подтверждение, спроси его здесь, в этом чате."
+            + "Если это решение или разрешение, которого ты ждал, начинай делать сейчас. Дело в чёлке пока открыто, и пользователь ждёт там ответа. "
+            + "Проверь, закончено ли оно, и отправь через SendMessage в чат «Чёлка» одну отдельную строку, название слово в слово:\n"
+            + "Готово: \(title)\nили\nОсталось: \(title) — коротко, что не закончено или что нужно от пользователя"
+            + (left.isEmpty ? "" : "\n" + Self.report(left))
+    }
+    /// The person closed it, whatever the chat thinks.
+    public func closed(_ note: String, left: [String] = []) -> String {
+        "Пользователь сам закрыл в чёлке дело из вашего плана: «\(title)»." + (note.isEmpty ? "" : " Его слова: \(note)") + "\n"
+            + "Учти это в плане. Если это решение или разрешение, которого ты ждал, начинай делать сейчас. Если нужно подтверждение, спроси его здесь, в этом чате."
             + (left.isEmpty ? "" : "\n" + Self.report(left))
     }
     public static func saved(_ titles: [String]) -> String {
@@ -29,7 +61,7 @@ public struct Todo: Identifiable, Equatable, Sendable {
     /// How a chat closes its to-dos here.
     static func report(_ titles: [String]) -> String {
         "В чёлке открыты:\n" + titles.map { "- \($0)" }.joined(separator: "\n")
-            + "\nКогда какое-то из них будет действительно сделано, отправь через SendMessage в чат «Чёлка» отдельной строкой: Готово: и название дела слово в слово. Тогда оно закроется."
+            + "\nКогда какое-то из них будет действительно сделано, отправь через SendMessage в чат «Чёлка» отдельной строкой: Готово: и название дела слово в слово. Тогда оно закроется. Если не закончено и что-то нужно от пользователя: Осталось: название — что именно."
     }
     private static func plain(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
     /// The to-dos the assistant means; when it repeats another chat's words, only that chat's own ones.
@@ -45,6 +77,25 @@ public struct Todo: Identifiable, Equatable, Sendable {
             return plain(String(s.dropFirst(7)))
         }.filter { !$0.isEmpty })
         return todos.filter { t in t.chat?.compare(chat, options: .caseInsensitive) == .orderedSame && names.contains(plain(t.title)) }
+    }
+    /// What a chat says is still missing in its own to-dos: "Осталось: title — what".
+    public static func unfinished(_ text: String, from chat: String, in todos: [Todo]) -> [(todo: Todo, what: String)] {
+        let own = todos.filter { $0.chat?.compare(chat, options: .caseInsensitive) == .orderedSame }.sorted { $0.title.count > $1.title.count }
+        return text.split(separator: "\n").compactMap { l in
+            let s = l.drop { !$0.isLetter && !$0.isNumber }
+            guard s.lowercased().hasPrefix("осталось:") else { return nil }
+            let rest = s.dropFirst(9)
+            for t in own {
+                let name = plain(t.title)
+                guard !name.isEmpty else { continue }
+                var got = "", i = rest.startIndex
+                while i < rest.endIndex, got.count < name.count { got += plain(String(rest[i])); i = rest.index(after: i) }
+                guard got == name, i == rest.endIndex || !(rest[i].isLetter || rest[i].isNumber) else { continue }
+                let what = rest[i...].drop { !$0.isLetter && !$0.isNumber }.trimmingCharacters(in: .whitespaces)
+                return (t, what.isEmpty ? "ещё не закончено" : String(what.prefix(400)))
+            }
+            return nil
+        }
     }
     public func isLate(at now: Date, _ c: Calendar = .current) -> Bool {
         guard let due else { return false }

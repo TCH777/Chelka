@@ -10,12 +10,13 @@ final class Todos: ObservableObject {
     @Published private(set) var done: Set<String> = []   // just ticked, still visible so that it can be undone
     @Published private(set) var problem: String?
     @Published var draft = ""
-    /// A to-do from a chat closes only with a note, which goes to that chat.
+    /// The open form of a to-do from a chat: reply and wait for the chat, or close at once.
     @Published private(set) var closing: String?
     @Published var closeNote = ""
     @Published private(set) var sending: Set<String> = []
     @Published private(set) var unsent: [String: String] = [:]   // id: the note that did not reach the chat
-    var onClosed: (Todo, String, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
+    var onReply: (Todo, String, @escaping @MainActor (Bool) -> Void) -> Void = { _, _, done in done(false) }
+    var onClosed: (Todo, String) -> Void = { _, _ in }
     /// Self-test and snapshots never touch the real Reminders.
     var inMemory = false { didSet { items = [] } }
     private let store = EKEventStore()
@@ -53,7 +54,7 @@ final class Todos: ObservableObject {
         store.fetchReminders(matching: p) { found in
             let list = (found ?? []).map { r -> (Todo, Date) in
                 let d = r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
-                return (Todo(id: r.calendarItemIdentifier, title: r.title ?? "", due: d, hasTime: r.dueDateComponents?.hour != nil, chat: Todo.chat(in: r.notes)), r.creationDate ?? .distantPast)
+                return (Todo(id: r.calendarItemIdentifier, title: r.title ?? "", due: d, hasTime: r.dueDateComponents?.hour != nil, chat: Todo.chat(in: r.notes), answer: Todo.answer(in: r.notes)), r.creationDate ?? .distantPast)
             }.sorted { a, b in
                 switch (a.0.due, b.0.due) {
                 case let (x?, y?): x < y
@@ -103,24 +104,45 @@ final class Todos: ObservableObject {
         closeNote = unsent[t.id] ?? ""
     }
     func cancelClosing() { closing = nil; closeNote = "" }
-    func close(_ t: Todo, telling: Bool = true) {
-        let note = closeNote.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard closing == t.id, !note.isEmpty, !sending.contains(t.id) else { return }
-        unsent[t.id] = nil
-        closing = nil
-        closeNote = ""
-        if !telling { toggle(t, note: note); return }
+    private var typedNote: String { closeNote.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// Closing needs a word for the chat, unless the two have already talked about it.
+    func canClose(_ t: Todo) -> Bool { !typedNote.isEmpty || t.answer != nil }
+    func reply(_ t: Todo) {
+        let note = typedNote
+        guard closing == t.id, !note.isEmpty, isOpen(t) else { return }
+        cancelClosing()
+        reply(t, note: note)
+    }
+    func close(_ t: Todo) {
+        let note = typedNote
+        guard closing == t.id, canClose(t), isOpen(t) else { return }
+        cancelClosing()
         close(t, note: note)
     }
-    /// Tells the chat of this to-do, and closes it once the chat has the note.
+    /// Closes at once, whatever the chat says; the chat is told afterwards.
     func close(_ t: Todo, note: String) {
         guard isOpen(t) else { return }
         unsent[t.id] = nil
+        toggle(t, note: note.isEmpty ? nil : note)
+        if done.contains(t.id) { onClosed(t, note) }
+    }
+    func setAnswer(_ id: String, _ a: Todo.Answer?) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].answer = a
+        guard !inMemory, let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return }
+        r.notes = Todo.notes(r.notes, answer: a)
+        if (try? store.save(r, commit: true)) == nil { problem = "Не удалось изменить дело" }
+    }
+    /// Sends the person's words to the chat; the to-do stays open until the chat answers.
+    func reply(_ t: Todo, note: String) {
+        guard isOpen(t) else { return }
+        unsent[t.id] = nil
         sending.insert(t.id)
-        onClosed(t, note) { [weak self] ok in
+        onReply(t, note) { [weak self] ok in
             guard let self else { return }
             self.sending.remove(t.id)
-            if ok { self.toggle(t, note: note); return }
+            guard let now = self.items.first(where: { $0.id == t.id }), !self.done.contains(t.id) else { return }
+            if ok { if now.answer == t.answer { self.setAnswer(t.id, .waiting) }; return }   // a quick chat may have answered already
             self.unsent[t.id] = note
             if self.closing == nil { self.closing = t.id; self.closeNote = note }   // nothing typed is lost
         }
@@ -130,12 +152,14 @@ final class Todos: ObservableObject {
         if let c = t.chat { finish(t, note: "сделано, сообщил чат «\(c)»") }
     }
     @discardableResult func finish(_ t: Todo, note: String) -> Bool {
-        guard isOpen(t) else { return false }
+        guard canHear(t) else { return false }
         if closing == t.id { cancelClosing() }
         unsent[t.id] = nil
         toggle(t, note: note)
         return done.contains(t.id)
     }
+    /// A chat may answer while the message to it is still being finished here.
+    func canHear(_ t: Todo) -> Bool { !done.contains(t.id) && removing[t.id] == nil }
     func isOpen(_ t: Todo) -> Bool { !done.contains(t.id) && !sending.contains(t.id) && removing[t.id] == nil }
     func reopen(_ id: String) -> Bool {
         if done.contains(id), let t = items.first(where: { $0.id == id }) { toggle(t); return !done.contains(id) }
@@ -229,8 +253,8 @@ struct TodoView: View {
             if todos.closing == t.id, let chat = t.chat {
                 let empty = todos.closeNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField("", text: $todos.closeNote, prompt: Text("Что сделано или решено?"), axis: .vertical).lineLimit(1...4)
-                        .textFieldStyle(.plain).focused($noting).onSubmit { todos.close(t) }.onExitCommand { todos.cancelClosing() }
+                    TextField("", text: $todos.closeNote, prompt: Text(t.answer == nil ? "Что сделано или решено?" : "Ответить чату"), axis: .vertical).lineLimit(1...4)
+                        .textFieldStyle(.plain).focused($noting).onSubmit { todos.reply(t) }.onExitCommand { todos.cancelClosing() }
                         .padding(.horizontal, 10).padding(.vertical, 7)
                         .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                         .accessibilityLabel("Заметка к делу")
@@ -239,9 +263,8 @@ struct TodoView: View {
                         Text(todos.unsent[t.id] != nil ? "Не отправлено: чат недоступен" : "Увидит «\(chat)»").lineLimit(1)
                             .foregroundStyle(todos.unsent[t.id] != nil ? .orange : .secondary)
                         Spacer(minLength: 0)
-                        Button("Удалить") { todos.remove(t) }.help("Убрать дело без заметки, чат об этом не узнает")
-                        if todos.unsent[t.id] != nil { Button("Без отправки") { todos.close(t, telling: false) }.disabled(empty) }
-                        Button(todos.unsent[t.id] != nil ? "Повторить" : "Закрыть дело") { todos.close(t) }.disabled(empty)
+                        Button("Закрыть дело") { todos.close(t) }.disabled(!todos.canClose(t)).help("Закрыть сразу, не дожидаясь ответа чата")
+                        Button(todos.unsent[t.id] != nil ? "Повторить" : "Отправить") { todos.reply(t) }.disabled(empty).help("Дело останется открытым, пока чат не ответит")
                     }.font(.system(size: 12))
                 }.padding(.leading, 34).padding(.bottom, 8)
             }
@@ -257,6 +280,10 @@ struct TodoView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(t.title).fixedSize(horizontal: false, vertical: true).strikethrough(done || gone).foregroundStyle(done || gone ? .secondary : .primary)
                 if let c = t.chat { Text(todos.sending.contains(t.id) ? "Отправляется в «\(c)»…" : todos.unsent[t.id] != nil && todos.closing != t.id ? "Не отправлено в «\(c)»" : c).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1) }
+                if !done, !gone, !todos.sending.contains(t.id), let a = t.answer {
+                    if case .left(let s) = a { Text("Чат: \(s)").font(.system(size: 12)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+                    else { Text("Ждём ответ чата").font(.system(size: 12)).foregroundStyle(.secondary) }
+                }
             }.padding(.vertical, 7)
             Spacer(minLength: 6)
             if gone { Button("Вернуть") { todos.keep(t) }.font(.system(size: 12)).padding(.top, 2) }
