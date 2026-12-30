@@ -127,6 +127,12 @@ final class AppMenu: NSObject {
             i.state = on ? .on : .off
             i.isEnabled = on || there
         }
+        agents.addItem(.separator())
+        let tr = agents.addItem(withTitle: "Trello…", action: #selector(toggleTrello(_:)), keyEquivalent: "")
+        tr.target = target
+        tr.state = trello?.access == nil ? .off : .on
+        if trello?.boards.isEmpty == false { agents.addItem(withTitle: "Доски Trello…", action: #selector(pickBoards), keyEquivalent: "").target = target }
+        if trello?.hides == true { agents.addItem(withTitle: "Показать скрытые списки Trello", action: #selector(showTrelloLists), keyEquivalent: "").target = target }
         links.submenu = agents
         m.addItem(withTitle: "Добавить папку проекта…", action: #selector(openAddProject), keyEquivalent: "").target = target
         m.addItem(withTitle: "Добавить чат по ссылке…", action: #selector(openAddChat), keyEquivalent: "").target = target
@@ -157,6 +163,50 @@ final class AppMenu: NSObject {
         m.addItem(.separator())
         item("Добавить чат по ссылке…", "add", "chat")
         item("Выбрать папку…", "add", "folder")
+        m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+    static weak var trello: Trello?
+    static var closePanel: () -> Void = {}
+    @objc private func toggleTrello(_ i: NSMenuItem) {
+        Self.closePanel()
+        if Self.trello?.access == nil || Self.trello?.problem?.contains("заново") == true { Self.trello?.connect() } else { Self.trello?.disconnect() }
+    }
+    @objc private func pickBoards() { Self.closePanel(); Self.trello?.pickBoards() }
+    @objc private func showTrelloLists() { Self.trello?.showAll() }
+    /// Turns the line for new to-dos to a board and back.
+    static func aimAtBoard(_ trello: Trello) {
+        if trello.target != nil { trello.target = nil; return }
+        let l = trello.targets
+        if l.count == 1 { trello.target = l[0].id; return }
+        if l.isEmpty { closePanel(); trello.pickBoards(); return }
+        let m = NSMenu()
+        for b in l {
+            let i = m.addItem(withTitle: "На доску «\(b.name)»", action: #selector(pickTarget(_:)), keyEquivalent: "")
+            i.target = target
+            i.representedObject = b.id
+        }
+        targetPicked = { trello.target = $0.representedObject as? String }
+        m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+    /// The board is shared, so the person always names the list a card goes to.
+    static func showMoves(_ c: TrelloCard, _ trello: Trello) {
+        let m = NSMenu(), lists = trello.lists(c), n = trello.name(c)
+        m.autoenablesItems = false
+        func item(_ title: String, _ value: [String], on: Bool = false) {
+            let i = m.addItem(withTitle: title, action: #selector(pickTarget(_:)), keyEquivalent: "")
+            i.target = target
+            i.representedObject = value
+            i.state = on ? .on : .off
+            i.isEnabled = !on
+        }
+        m.addItem(withTitle: lists.isEmpty ? "Списки доски не видны" : "Перенести в список (увидит команда)", action: nil, keyEquivalent: "").isEnabled = false
+        for l in lists { item(l.name, ["move", l.id], on: l.id == c.list) }
+        m.addItem(.separator())
+        if !n.list.isEmpty { item("Не показывать в чёлке список «\(n.list)»", ["hide"]) }
+        targetPicked = { i in
+            guard let v = i.representedObject as? [String] else { return }
+            if v[0] == "move" { Task { await trello.move(c, to: v[1]) } } else { trello.hide(c.list) }
+        }
         m.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
     static var addChat: () -> Void = {}

@@ -47,6 +47,8 @@ final class NotchController {
         model.startPlayer()
         model.startWatchers()
         AppMenu.installEditMenu()
+        AppMenu.trello = model.trello
+        AppMenu.closePanel = { [weak self] in self?.model.onClose() }
         AppMenu.addChat = { [weak self] in self?.model.onClose(); self?.model.chat.addChat { _ in } }
         AppMenu.addProject = { [weak self] in self?.model.onClose(); self?.model.chat.addProject { _ in } }
         AppMenu.connect = { [weak self] in self?.model.connect($0, $1) }

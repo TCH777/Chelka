@@ -67,6 +67,9 @@ final class NotchModel: ObservableObject {
     }
     let chat = ClaudeChat()
     let todos = Todos()
+    let trello = Trello()
+    private var trelloWatch: AnyCancellable?
+    var todoHeight: CGFloat { trello.cards.isEmpty ? todos.listHeight : 280 }
     private var todosWatch: AnyCancellable?, chatReady: AnyCancellable?
     let shortcuts = Shortcuts()
     private var chatWatch: AnyCancellable?
@@ -105,7 +108,7 @@ final class NotchModel: ObservableObject {
     var isEmpty: Bool { rows == 0 && track == nil && section == nil }
     private var chatHeight: CGFloat { section == .chat && !chat.messages.isEmpty ? Self.chatSpace : 0 }
     static let chatSpace: CGFloat = 280
-    var sectionHeight: CGFloat { Self.height(section) + (section == .note ? todos.listHeight - 128 : 0) }
+    var sectionHeight: CGFloat { Self.height(section) + (section == .note ? todoHeight - 128 : 0) }
     static func height(_ s: Section?) -> CGFloat {
         switch s { case nil: 0; case .timer: 114; case .chat: 0; case .keys: 126; case .mirror: 236; case .note: 292 }
     }
@@ -204,7 +207,7 @@ final class NotchModel: ObservableObject {
     }
     private func startChat() {
         chatWatch = chat.$messages.map(\.isEmpty).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] _ in self?.onResize() }
-        chat.context = { [weak self] in self.map { Assistant.context($0.tasks.filter { $0.kind.isAgent }, todos: $0.todos.items, at: Date()) } }
+        chat.context = { [weak self] in self.map { m in Assistant.context(m.tasks.filter { $0.kind.isAgent }, todos: m.todos.items, trello: m.trello.cards.map { ($0, m.trello.name($0).list) }, at: Date()) } }
         chat.onTodo = { [weak self] t in
             let due = TodoText.iso(t.due)
             self?.todos.add(t.title, due: due?.0, hasTime: due?.1 ?? false, chat: t.chat)
@@ -267,6 +270,15 @@ final class NotchModel: ObservableObject {
         }
         todosWatch = todos.$items.receive(on: RunLoop.main).map { [weak self] _ in self?.todos.listHeight ?? 0 }.removeDuplicates()
             .sink { [weak self] _ in self?.objectWillChange.send(); self?.onResize() }
+        trelloWatch = trello.$cards.map(\.isEmpty).removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.objectWillChange.send(); self?.onResize() }
+        trello.onNew = { [weak self] c, board in
+            self?.apply(TaskEvent(id: "trello-\(c.id)", kind: .command, title: c.title, detail: ["Новая задача в Trello", board].filter { !$0.isEmpty }.joined(separator: " · "), state: .waiting))
+        }
+        trello.onReturned = { [weak self] c, from, to in
+            self?.apply(TaskEvent(id: "trello-\(c.id)", kind: .command, title: c.title, detail: "Вернули из \(from) в \(to)", state: .waiting))
+        }
+        trello.onProblem = { [weak self] why in self?.apply(TaskEvent(id: "trello", kind: .command, title: "Trello", detail: nil, state: .failed, note: why)) }
         todos.start()
         chat.onFinish = { [weak self] ok in
             guard let self, !(self.isOpen && self.section == .chat) else { return }
@@ -344,6 +356,18 @@ final class NotchModel: ObservableObject {
     func addTodo() {
         let text = todos.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if let b = trello.destination(text) {
+            let p = TodoText.parse(TrelloAPI.addressed(text) ?? text, at: Date()), chosen = trello.target
+            guard !p.title.isEmpty else { return }
+            todos.draft = ""
+            trello.target = nil
+            Task {
+                guard await !trello.add(p.title, due: p.due, hasTime: p.hasTime, to: b), todos.draft.isEmpty else { return }
+                todos.draft = text   // nothing typed is lost
+                trello.target = chosen
+            }
+            return
+        }
         if TodoText.isNote(text) { note += (note.isEmpty ? "" : "\n") + text }
         else { let p = TodoText.parse(text, at: Date()); todos.add(p.title, due: p.due, hasTime: p.hasTime) }
         todos.draft = ""
@@ -433,6 +457,7 @@ final class NotchModel: ObservableObject {
     func open(_ t: TaskItem) {
         if t.id == "chat" { section = .chat; return }
         if t.id.hasPrefix("todo-") { section = .note; return }
+        if t.id.hasPrefix("trello-") { dismiss(t.id); section = .note; return }
         if t.id == "screen" { dismiss(t.id); onClose(); Screenshot.askAccess(); return }
         if let u = t.link.flatMap(ChatLink.url) {
             onClose()

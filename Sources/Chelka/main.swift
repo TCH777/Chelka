@@ -54,6 +54,8 @@ case "cloud-setup":   // prints the script for the cloud environment
 case "windows-setup":   // prints the installer for a Windows PC; the BOM lets old PowerShell read Cyrillic
     MainActor.assumeIsolated { print("\u{FEFF}" + (CloudWatcher.setupScript("windows-setup.template", "ps1") ?? "")) }
     exit(0)
+case "--trello-check":   // the whole path against a made-up Trello: no network, no Keychain
+    MainActor.assumeIsolated { Trello.check() }
 case "--player-check":   // what the notch shows for the current track; launched by `open` too
     MainActor.assumeIsolated {
         let c = PlayerController()
@@ -104,6 +106,7 @@ if !args.contains("--selftest"), !UserDefaults.standard.bool(forKey: "screen.ask
 if !args.contains("--selftest") {
     MainActor.assumeIsolated {
         controller.model.chat.restore()
+        controller.model.trello.start()
         VolumeKeys.shared.start()
         if !VolumeKeys.allowed, !UserDefaults.standard.bool(forKey: "volumeKeys.asked") {   // once; later from the menu
             UserDefaults.standard.set(true, forKey: "volumeKeys.asked")

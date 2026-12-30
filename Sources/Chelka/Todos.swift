@@ -213,20 +213,29 @@ final class Todos: ObservableObject {
 struct TodoView: View {
     @ObservedObject var model: NotchModel
     @ObservedObject var todos: Todos
+    @ObservedObject var trello: Trello
     @FocusState private var focused: Bool
     @FocusState private var noting: Bool
     @State private var over: String?
 
     var body: some View {
-        let p = TodoText.parse(todos.draft, at: model.now)
+        let board = trello.destination(todos.draft)
+        let p = TodoText.parse(board == nil ? todos.draft : TrelloAPI.addressed(todos.draft) ?? todos.draft, at: model.now)
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: "plus").foregroundStyle(.secondary)
-                TextField("", text: $todos.draft, prompt: Text("Новое дело: позвонить завтра в 12"))
+                TextField("", text: $todos.draft, prompt: Text(board == nil ? "Новое дело: позвонить завтра в 12" : "Карточка на доску «\(board!.name)»"))
                     .textFieldStyle(.plain).focused($focused).onSubmit { model.addTodo(); focused = true }
                     .onExitCommand { model.section = nil }
-                if TodoText.isNote(todos.draft) { Text("в заметку").foregroundStyle(.orange) }
+                if board == nil, TodoText.isNote(todos.draft) { Text("в заметку").foregroundStyle(.orange) }
                 else if let d = p.due { Text(TodoText.when(d, hasTime: p.hasTime, at: model.now)).foregroundStyle(.orange).fixedSize() }
+                if trello.access != nil {
+                    Button { AppMenu.aimAtBoard(trello); focused = true } label: {
+                        Text(board.flatMap { b in trello.first(b).map { "Trello · \($0.name)" } } ?? "Trello").font(.system(size: 12)).lineLimit(1)
+                            .foregroundStyle(board == nil ? Color.secondary : .orange).padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.white.opacity(board == nil ? 0.08 : 0.16), in: Capsule()).contentShape(Capsule())
+                    }.buttonStyle(.plain).fixedSize().help(board == nil ? "Добавить карточкой в Trello" : "Вернуть в обычные дела")
+                }
             }
             .font(.system(size: 13)).padding(.horizontal, 12).frame(height: 34)
             .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
@@ -237,15 +246,15 @@ struct TodoView: View {
                         Spacer()
                         Button("Настройки") { model.openSettings("Privacy_Reminders") }
                     }
-                } else if todos.items.isEmpty {
+                } else if todos.items.isEmpty, model.trello.access == nil {
                     Text("Дел нет").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    ScrollView { LazyVStack(spacing: 0) { ForEach(todos.items) { row($0) } } }
+                    ScrollView { LazyVStack(spacing: 0) { ForEach(todos.items) { row($0) }; TrelloCards(model: model, trello: model.trello) } }
                 }
-            }.font(.system(size: 13)).frame(height: todos.listHeight, alignment: .top)
+            }.font(.system(size: 13)).frame(height: model.todoHeight, alignment: .top)
             NoteView(model: model)
         }
-        .onAppear { todos.ready { todos.reload() }; DispatchQueue.main.async { focused = true } }
+        .onAppear { todos.ready { todos.reload() }; model.trello.refresh(); DispatchQueue.main.async { focused = true } }
     }
     private func row(_ t: Todo) -> some View {
         VStack(alignment: .leading, spacing: 0) {

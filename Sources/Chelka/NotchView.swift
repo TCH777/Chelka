@@ -167,7 +167,7 @@ struct NotchView: View {
         case .chat: EmptyView()
         case .keys: ShortcutsView(keys: model.shortcuts).padding(.bottom, 8)
         case .mirror: MirrorView(mirror: model.mirror).padding(.bottom, 8)
-        case .note: TodoView(model: model, todos: model.todos).padding(.bottom, 8)
+        case .note: TodoView(model: model, todos: model.todos, trello: model.trello).padding(.bottom, 8)
         }
     }
 
@@ -187,14 +187,14 @@ struct NotchView: View {
     private func taskRow(_ t: TaskItem) -> some View {
         let status: String = switch t.state {
         case .running: elapsed(t)
-        case .waiting: "ждёт вашего ответа"
+        case .waiting: t.id.hasPrefix("trello-") ? "" : "ждёт вашего ответа"
         case .done: t.kind == .timer ? "" : "готово"
         case .failed: t.note ?? "не получилось"
         }
         return HStack {
             Button { model.open(t) } label: {
                 line(icon(t), color(t), agent: t.kind.isAgent && t.state == .running ? t.kind : nil, t.title, [t.detail, status].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-            }.buttonStyle(RowStyle(enabled: t.link != nil || t.app != nil || t.id == "chat" || t.id == "screen" || t.id.hasPrefix("todo-")))
+            }.buttonStyle(RowStyle(enabled: t.link != nil || t.app != nil || t.id == "chat" || t.id == "screen" || t.id.hasPrefix("todo-") || t.id.hasPrefix("trello-")))
             closeButton { model.dismiss(t.id) }
         }
     }
@@ -245,7 +245,8 @@ enum Snapshot {
             if !open, !fill { m.preview(section == .timer ? .brightness : .volume, 0.66) }
             m.isOpen = open
             m.section = section
-            if section == .note { m.todos.preview([Todo(id: "1", title: "Позвонить в банк", due: Date() + 3600, hasTime: true), Todo(id: "2", title: "Сайт: проверить форму заказа на телефоне, поправить отступы в меню и показать мне результат перед публикацией (нужно моё согласие)", due: nil, hasTime: false, chat: "Правки сайта", answer: .left("форма работает, отступы в меню ещё не поправлены")), Todo(id: "3", title: "Купить кабель", due: Date() + 86400, hasTime: false)]); m.todos.tick(m.todos.items[1]) }
+            if section == .note { m.todos.preview([Todo(id: "1", title: "Позвонить в банк", due: Date() + 3600, hasTime: true), Todo(id: "2", title: "Сайт: проверить форму заказа на телефоне, поправить отступы в меню и показать мне результат перед публикацией (нужно моё согласие)", due: nil, hasTime: false, chat: "Правки сайта", answer: .left("форма работает, отступы в меню ещё не поправлены")), Todo(id: "3", title: "Купить кабель", due: Date() + 86400, hasTime: false)]); if fill { m.todos.tick(m.todos.items[1]) }
+                m.trello.preview([TrelloCard(id: "a1", title: "Смонтировать ролик для главной", board: "b", list: "l1", due: Date() + 7200), TrelloCard(id: "a2", title: "Согласовать обложку", board: "b", list: "l2")], [TrelloBoard(id: "b", name: "Контент", lists: [.init(id: "l1", name: "Сделать"), .init(id: "l2", name: "В работе")])]) }
             if section == .chat { m.chat.preview([.init(mine: true, text: "Как по-английски «чёлка» у макбука?"), .init(mine: false, text: "**Notch** — так называют вырез под камеру."), .init(mine: true, text: "Передай в сайт: поменять меню"), .init(mine: false, text: "Подготовил задачу.", tasks: [Handoff(project: nil, task: "Поменяй меню на главной странице.")])]) }
             let size = CGSize(width: NotchModel.width, height: open ? m.panelSize.height : 32 + m.chin)
             let h = NSHostingView(rootView: NotchView(model: m))
